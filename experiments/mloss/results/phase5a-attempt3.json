@@ -1,0 +1,10 @@
+{
+  "run_id": 48375594813,
+  "workflow_sha": "2d7c9b65414f6b09de17771f19bf24c94c08b0e2",
+  "job_id": 148559307702,
+  "stage": "comparator API preflight",
+  "cases_completed": 0,
+  "reason": "TypeError: save must be a SaveOptions instance, predicate callable, selector, or None",
+  "remediation": "Use default tl.trace save-all behavior with unwrap_when_done=True, verified against tagged v2.20.0 source. No metric or fixture change.",
+  "source": "https://github.com/johnmarktaylor91/torchlens/blob/v2.20.0/torchlens/user_funcs.py"
+}

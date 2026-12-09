@@ -41,7 +41,7 @@ def measure(model,x,dynamic=False):
     finally:
         for h in handles:
             h.remove()
-    history=tl.trace(model,x.clone(),save="all")
+    history=tl.trace(model,x.clone(),unwrap_when_done=True)
     obs=monitor_model(model,x.clone(),mode="module")
     rows={}
     for name in sorted(reference):

@@ -37,7 +37,7 @@ jobs:
           from torch import nn
           model=nn.Sequential(nn.Linear(2,2)).eval()
           x=torch.ones(1,2)
-          trace=tl.trace(model,x,save="all")
+          trace=tl.trace(model,x,unwrap_when_done=True)
           torch.testing.assert_close(trace["0"].out, model(x))
           print("Comparator API and module output smoke passed")
           PY
