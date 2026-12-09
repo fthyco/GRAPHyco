@@ -1,0 +1,173 @@
+{
+  "run_id": 48371465688,
+  "workflow_sha": "6f42c677439d449884ba92ab0081557009340aac",
+  "source": "decoded job log including raw timings",
+  "torch": "2.15.0+cpu",
+  "networkx": "3.4.2",
+  "cases": {
+    "mlp_static": {
+      "nodes": 5,
+      "edges": 4,
+      "leaf_records": 0,
+      "raw_ms": {
+        "graphyco": [
+          1.285260000031485,
+          1.1505479999982526,
+          1.1646949999999379,
+          1.1394609999797467,
+          1.054154000030394
+        ],
+        "composite": [
+          1.2805840000282842,
+          1.2296890000129679,
+          1.2039979999940442,
+          1.1913019999951757,
+          2.0437200000174016
+        ]
+      },
+      "median_ms": {
+        "graphyco": 1.1505479999982526,
+        "composite": 1.2296890000129679
+      },
+      "graphyco_to_composite_ratio": 0.9356414507945662,
+      "outputs_match": true
+    },
+    "mlp_joint": {
+      "nodes": 5,
+      "edges": 4,
+      "leaf_records": 3,
+      "raw_ms": {
+        "graphyco": [
+          3.723048999972889,
+          3.4190239999816185,
+          3.4093839999513875,
+          3.3796560000496356,
+          3.2627489999867976
+        ],
+        "composite": [
+          1.819584000031682,
+          1.690604999964762,
+          1.7851759999985006,
+          1.6854190000117342,
+          1.8067880000103287
+        ]
+      },
+      "median_ms": {
+        "graphyco": 3.4093839999513875,
+        "composite": 1.7851759999985006
+      },
+      "graphyco_to_composite_ratio": 1.909830739352451,
+      "outputs_match": true
+    },
+    "residual_static": {
+      "nodes": 6,
+      "edges": 6,
+      "leaf_records": 0,
+      "raw_ms": {
+        "graphyco": [
+          1.1403279999626648,
+          1.1492980000298303,
+          1.2160990000325,
+          1.192081999988659,
+          1.1039930000151799
+        ],
+        "composite": [
+          1.3283950000300138,
+          1.333609000027991,
+          1.3383240000166552,
+          1.2763690000383576,
+          1.3474259999952665
+        ]
+      },
+      "median_ms": {
+        "graphyco": 1.1492980000298303,
+        "composite": 1.333609000027991
+      },
+      "graphyco_to_composite_ratio": 0.8617953238210808,
+      "outputs_match": true
+    },
+    "residual_joint": {
+      "nodes": 6,
+      "edges": 6,
+      "leaf_records": 3,
+      "raw_ms": {
+        "graphyco": [
+          3.5283299999946394,
+          4.176676000042789,
+          3.5398130000316996,
+          3.4728300000210766,
+          3.569147999996858
+        ],
+        "composite": [
+          1.9126010000150018,
+          1.8327899999803776,
+          1.7786429999659958,
+          1.8613490000234378,
+          1.7993100000239792
+        ]
+      },
+      "median_ms": {
+        "graphyco": 3.5398130000316996,
+        "composite": 1.8327899999803776
+      },
+      "graphyco_to_composite_ratio": 1.9313794815934164,
+      "outputs_match": true
+    },
+    "branch_cnn_static": {
+      "nodes": 7,
+      "edges": 7,
+      "leaf_records": 0,
+      "raw_ms": {
+        "graphyco": [
+          1.2323240000000624,
+          1.2102139999683459,
+          1.3340290000201094,
+          1.3111170000001948,
+          1.8332970000187743
+        ],
+        "composite": [
+          1.5135480000481039,
+          1.5014640000003965,
+          1.5185289999521956,
+          1.358970000012505,
+          1.4594019999663033
+        ]
+      },
+      "median_ms": {
+        "graphyco": 1.3111170000001948,
+        "composite": 1.5014640000003965
+      },
+      "graphyco_to_composite_ratio": 0.8732257316857738,
+      "outputs_match": true
+    },
+    "branch_cnn_joint": {
+      "nodes": 7,
+      "edges": 7,
+      "leaf_records": 4,
+      "raw_ms": {
+        "graphyco": [
+          4.261978000045019,
+          4.264806999970006,
+          4.249218999973436,
+          4.120334999981878,
+          4.227880000030382
+        ],
+        "composite": [
+          2.156251999963388,
+          2.271946999996999,
+          2.2276920000194878,
+          2.235379000012472,
+          2.176023000004079
+        ]
+      },
+      "median_ms": {
+        "graphyco": 4.249218999973436,
+        "composite": 2.2276920000194878
+      },
+      "graphyco_to_composite_ratio": 1.907453543818564,
+      "outputs_match": true
+    }
+  },
+  "failures": [],
+  "scope": "three small CPU models; requested output parity, not identical internal work; no claim of general latency or memory superiority"
+}
