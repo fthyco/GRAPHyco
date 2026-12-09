@@ -1,0 +1,287 @@
+{
+  "run_id": 48370393031,
+  "workflow_sha": "e0f0e74472aa93096d0e9ddbb7d2079839b2c2a6",
+  "source": "decoded run log; full per-node exact metrics remain in Actions artifact",
+  "torch": "2.15.0+cpu",
+  "torchvision": "0.29.2+cpu",
+  "networkx": "3.4.2",
+  "seed": 42,
+  "architectures": {
+    "resnet18": {
+      "nodes": 71,
+      "edges": 78,
+      "parameters": 11689512,
+      "node_types": {
+        "placeholder": 1,
+        "call_module": 60,
+        "call_function": 9,
+        "output": 1
+      },
+      "longest_path_edges": 64,
+      "weak_components": 1,
+      "reachable_pairs": 2455,
+      "directed_density": 0.015694164989939637,
+      "extraction_wall_seconds": 0.00639184499999601,
+      "max_eager_fx_abs_diff": 0,
+      "graph_provenance": {
+        "graph_kind": "fx_symbolic_trace",
+        "edge_semantics": "fx_dependencies",
+        "source": "torch.fx.symbolic_trace",
+        "trace_status": "success",
+        "execution_verified": false,
+        "dataflow_verified": "symbolic_only"
+      },
+      "legacy": {
+        "node_count": 71,
+        "edge_count": 78,
+        "graph_density": 156,
+        "structural_debt": 0,
+        "connectivity_coherence": 10000,
+        "topological_bottleneck_ratio": 13665,
+        "dead_ratio": 0,
+        "cycle_pressure": 0,
+        "structural_perturbation_resilience": 3127,
+        "critical_path_density": 10000
+      },
+      "exact": {
+        "status": "verified"
+      }
+    },
+    "mobilenet_v3_small": {
+      "nodes": 159,
+      "edges": 173,
+      "parameters": 2542856,
+      "node_types": {
+        "placeholder": 1,
+        "call_module": 141,
+        "call_function": 16,
+        "output": 1
+      },
+      "longest_path_edges": 158,
+      "weak_components": 1,
+      "reachable_pairs": 12561,
+      "directed_density": 0.0068863943953506885,
+      "extraction_wall_seconds": 0.014016663999996126,
+      "max_eager_fx_abs_diff": 0,
+      "graph_provenance": {
+        "graph_kind": "fx_symbolic_trace",
+        "edge_semantics": "fx_dependencies",
+        "source": "torch.fx.symbolic_trace",
+        "trace_status": "success",
+        "execution_verified": false,
+        "dataflow_verified": "symbolic_only"
+      },
+      "legacy": {
+        "node_count": 159,
+        "edge_count": 173,
+        "graph_density": 68,
+        "structural_debt": 0,
+        "connectivity_coherence": 10000,
+        "topological_bottleneck_ratio": 18480,
+        "dead_ratio": 0,
+        "cycle_pressure": 0,
+        "structural_perturbation_resilience": 3148,
+        "critical_path_density": 10000
+      },
+      "exact": {
+        "status": "not_measured"
+      }
+    },
+    "efficientnet_b0": {
+      "nodes": 251,
+      "edges": 275,
+      "parameters": 5288548,
+      "node_types": {
+        "placeholder": 1,
+        "call_module": 214,
+        "call_function": 35,
+        "output": 1
+      },
+      "longest_path_edges": 250,
+      "weak_components": 1,
+      "reachable_pairs": 31375,
+      "directed_density": 0.004382470119521913,
+      "extraction_wall_seconds": 0.022069919999978538,
+      "max_eager_fx_abs_diff": 0,
+      "graph_provenance": {
+        "graph_kind": "fx_symbolic_trace",
+        "edge_semantics": "fx_dependencies",
+        "source": "torch.fx.symbolic_trace",
+        "trace_status": "success",
+        "execution_verified": false,
+        "dataflow_verified": "symbolic_only"
+      },
+      "legacy": {
+        "node_count": 251,
+        "edge_count": 275,
+        "graph_density": 43,
+        "structural_debt": 0,
+        "connectivity_coherence": 10000,
+        "topological_bottleneck_ratio": 18354,
+        "dead_ratio": 0,
+        "cycle_pressure": 0,
+        "structural_perturbation_resilience": 3133,
+        "critical_path_density": 10000
+      },
+      "exact": {
+        "status": "not_measured"
+      }
+    },
+    "densenet121": {
+      "nodes": 433,
+      "edges": 967,
+      "parameters": 7978856,
+      "node_types": {
+        "placeholder": 1,
+        "call_module": 366,
+        "call_function": 65,
+        "output": 1
+      },
+      "longest_path_edges": 432,
+      "weak_components": 1,
+      "reachable_pairs": 93528,
+      "directed_density": 0.0051695748866649556,
+      "extraction_wall_seconds": 0.03736608599996316,
+      "max_eager_fx_abs_diff": 0,
+      "graph_provenance": {
+        "graph_kind": "fx_symbolic_trace",
+        "edge_semantics": "fx_dependencies",
+        "source": "torch.fx.symbolic_trace",
+        "trace_status": "success",
+        "execution_verified": false,
+        "dataflow_verified": "symbolic_only"
+      },
+      "legacy": {
+        "node_count": 433,
+        "edge_count": 967,
+        "graph_density": 51,
+        "structural_debt": 0,
+        "connectivity_coherence": 10000,
+        "topological_bottleneck_ratio": 59555,
+        "dead_ratio": 0,
+        "cycle_pressure": 0,
+        "structural_perturbation_resilience": 1829,
+        "critical_path_density": 10000
+      },
+      "exact": {
+        "status": "not_measured"
+      }
+    },
+    "squeezenet1_1": {
+      "nodes": 68,
+      "edges": 75,
+      "parameters": 1235496,
+      "node_types": {
+        "placeholder": 1,
+        "call_module": 57,
+        "call_function": 9,
+        "output": 1
+      },
+      "longest_path_edges": 51,
+      "weak_components": 1,
+      "reachable_pairs": 2246,
+      "directed_density": 0.01646180860403863,
+      "extraction_wall_seconds": 0.0063672210000049745,
+      "max_eager_fx_abs_diff": 0,
+      "graph_provenance": {
+        "graph_kind": "fx_symbolic_trace",
+        "edge_semantics": "fx_dependencies",
+        "source": "torch.fx.symbolic_trace",
+        "trace_status": "success",
+        "execution_verified": false,
+        "dataflow_verified": "symbolic_only"
+      },
+      "legacy": {
+        "node_count": 68,
+        "edge_count": 75,
+        "graph_density": 164,
+        "structural_debt": 0,
+        "connectivity_coherence": 10000,
+        "topological_bottleneck_ratio": 13651,
+        "dead_ratio": 0,
+        "cycle_pressure": 0,
+        "structural_perturbation_resilience": 3119,
+        "critical_path_density": 10000
+      },
+      "exact": {
+        "status": "verified"
+      }
+    },
+    "shufflenet_v2_x0_5": {
+      "nodes": 369,
+      "edges": 512,
+      "parameters": 1366792,
+      "node_types": {
+        "placeholder": 1,
+        "call_module": 151,
+        "call_function": 138,
+        "call_method": 78,
+        "output": 1
+      },
+      "longest_path_edges": 292,
+      "weak_components": 1,
+      "reachable_pairs": 67515,
+      "directed_density": 0.003770472487333569,
+      "extraction_wall_seconds": 0.027191135999999005,
+      "max_eager_fx_abs_diff": 0,
+      "graph_provenance": {
+        "graph_kind": "fx_symbolic_trace",
+        "edge_semantics": "fx_dependencies",
+        "source": "torch.fx.symbolic_trace",
+        "trace_status": "success",
+        "execution_verified": false,
+        "dataflow_verified": "symbolic_only"
+      },
+      "legacy": {
+        "node_count": 369,
+        "edge_count": 512,
+        "graph_density": 37,
+        "structural_debt": 0,
+        "connectivity_coherence": 10000,
+        "topological_bottleneck_ratio": 25660,
+        "dead_ratio": 0,
+        "cycle_pressure": 0,
+        "structural_perturbation_resilience": 2648,
+        "critical_path_density": 10000
+      },
+      "exact": {
+        "status": "not_measured"
+      }
+    }
+  },
+  "fallback": {
+    "DynamicBranch": {
+      "strict_error_type": "TraceError",
+      "provenance": {
+        "graph_kind": "module_hierarchy",
+        "edge_semantics": "containment_only",
+        "source": "named_modules",
+        "execution_verified": false,
+        "dataflow_verified": false,
+        "trace_status": "failed",
+        "fallback_from": "fx_symbolic_trace",
+        "fallback_reason_type": "TraceError",
+        "fallback_reason": "symbolically traced variables cannot be used as inputs to control flow"
+      },
+      "nodes": 3,
+      "edges": 2
+    },
+    "DynamicLoop": {
+      "strict_error_type": "TraceError",
+      "provenance": {
+        "graph_kind": "module_hierarchy",
+        "edge_semantics": "containment_only",
+        "source": "named_modules",
+        "execution_verified": false,
+        "dataflow_verified": false,
+        "trace_status": "failed",
+        "fallback_from": "fx_symbolic_trace",
+        "fallback_reason_type": "TraceError",
+        "fallback_reason": "symbolically traced variables cannot be used as inputs to control flow"
+      },
+      "nodes": 2,
+      "edges": 1
+    }
+  },
+  "failures": []
+}

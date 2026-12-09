@@ -1,0 +1,45 @@
+name: MLOSS Phase 3A structural functional study
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-phase3-functional.yml'
+      - 'experiments/mloss/benchmarks/functional_relationships/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CANDIDATE: e0f0e74472aa93096d0e9ddbb7d2079839b2c2a6
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  controlled-functional:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify source and record environment
+        run: |
+          mkdir -p /tmp/mloss-functional
+          git diff --exit-code "$CANDIDATE" HEAD -- src pyproject.toml
+          git rev-parse HEAD > /tmp/mloss-functional/experiment-sha.txt
+          echo "$CANDIDATE" > /tmp/mloss-functional/candidate-sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e .
+          python -m pip freeze > /tmp/mloss-functional/dependencies.txt
+      - name: Run registered functional study
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/functional_relationships/controlled_branches.py /tmp/mloss-functional/report.json 2>&1 | tee /tmp/mloss-functional/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p3a-functional-relationship
+          path: /tmp/mloss-functional
+          if-no-files-found: error
