@@ -64,6 +64,8 @@ class LiveTrainingDiagnostics:
         self._hook_handles: List[Any] = []
         self._current_step_grads: Dict[str, torch.Tensor] = {}
         self._current_step_acts: Dict[str, torch.Tensor] = {}
+        self._current_step_dead_ratios: Dict[str, float] = {}
+        self._observation_token: Optional[object] = None
         self._setup_hooks()
 
     def _setup_hooks(self) -> None:
@@ -73,6 +75,9 @@ class LiveTrainingDiagnostics:
                 continue
 
             def forward_hook(mod, inp, out, mod_name=name):
+                token = self._observation_token
+                if token is None:
+                    return
                 tensor = out if isinstance(out, torch.Tensor) else None
                 if tensor is None and isinstance(out, (tuple, list)):
                     tensor = next(
@@ -86,13 +91,13 @@ class LiveTrainingDiagnostics:
                     flat = tensor.detach().reshape(-1)
                     if flat.numel():
                         self._current_step_acts[mod_name] = flat
-                        self._dead_neuron_ratios[mod_name] = (
+                        self._current_step_dead_ratios[mod_name] = (
                             (flat == 0).float().mean().item()
                         )
 
                 if tensor.requires_grad:
                     def backward_tensor_hook(grad):
-                        if grad is not None:
+                        if grad is not None and self._observation_token is token:
                             self._current_step_grads[mod_name] = grad.detach()
                     tensor.register_hook(backward_tensor_hook)
 
@@ -113,20 +118,29 @@ class LiveTrainingDiagnostics:
 
     @contextmanager
     def observe_step(self, step: int, loss: Optional[float] = None):
-        """Context manager wrapping forward, backward, and optimizer steps."""
+        """Observe one non-overlapping forward/backward training step.
+
+        Calls outside this context and delayed backwards from another
+        observation cannot contribute to the current step.
+        """
+        if self._observation_token is not None:
+            raise RuntimeError("LiveTrainingDiagnostics observations must not overlap")
+        self._observation_token = object()
         t0 = time.time()
         self.current_loss = loss
         try:
             yield self
         except BaseException:
-            # A failed caller step must not be reported as a completed
-            # training/gradient observation.
-            self._current_step_grads.clear()
-            self._current_step_acts.clear()
+            # A failed caller step must not publish partial telemetry.
             raise
         else:
             dt = time.time() - t0
             self._process_step(step, loss=self.current_loss, duration=dt)
+        finally:
+            self._observation_token = None
+            self._current_step_grads.clear()
+            self._current_step_acts.clear()
+            self._current_step_dead_ratios.clear()
 
     def _process_step(self, step: int, loss: Optional[float], duration: float) -> None:
         with self._lock:
@@ -180,9 +194,11 @@ class LiveTrainingDiagnostics:
                 self._active_bottleneck = None
                 self._gmax_value = 1.0
 
-            # Check dead neurons
+            # Retain last measured layer ratios in history, but base new
+            # alerts only on activations measured in this observation.
+            self._dead_neuron_ratios.update(self._current_step_dead_ratios)
             dead_nodes = [
-                n for n, r in self._dead_neuron_ratios.items()
+                n for n, r in self._current_step_dead_ratios.items()
                 if r > self.dead_neuron_threshold
             ]
 

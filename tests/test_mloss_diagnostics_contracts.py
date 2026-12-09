@@ -78,3 +78,54 @@ def test_invalid_history_and_alert_limit():
         assert s["alerts"][0]["step"]==10
     finally:
         d.close()
+
+
+def test_unobserved_forward_and_backward_do_not_leak():
+    m=Identity()
+    d=LiveTrainingDiagnostics(m)
+    try:
+        m(torch.zeros(4,requires_grad=True)).sum().mul(1000.).backward()
+        assert d.get_snapshot()["layers"]=={}
+        with d.observe_step(1):
+            with torch.no_grad():
+                m(torch.ones(4))
+        s=d.get_snapshot()
+        assert s["health_status"]==H.HEALTHY
+        assert s["active_bottleneck_layer"] is None
+        assert s["layers"][""]["latest_grad_rms"]==0.
+        assert s["layers"][""]["dead_neuron_ratio"]==0.
+        assert not s["alerts"]
+    finally:
+        d.close()
+
+
+def test_delayed_backward_and_failed_step_are_isolated():
+    m=Identity()
+    d=LiveTrainingDiagnostics(m)
+    try:
+        with d.observe_step(1):
+            delayed=m(torch.ones(4,requires_grad=True)).sum()
+        with d.observe_step(2):
+            delayed.mul(1000.).backward()
+            m(torch.ones(4,requires_grad=True)).sum().backward()
+        s=d.get_snapshot()
+        assert s["health_status"]==H.HEALTHY
+        assert s["layers"][""]["latest_grad_rms"]==1.
+        with pytest.raises(RuntimeError,match="caller failure"):
+            with d.observe_step(3):
+                m(torch.zeros(4,requires_grad=True)).sum().mul(1000.).backward()
+                raise RuntimeError("caller failure")
+        assert d.get_snapshot()==s
+        with d.observe_step(4):
+            with pytest.raises(RuntimeError,match="must not overlap"):
+                with d.observe_step(5):
+                    pass
+            with torch.no_grad():
+                m(torch.ones(4))
+        final=d.get_snapshot()
+        assert final["step"]==4
+        assert final["active_bottleneck_layer"] is None
+        assert final["health_status"]==H.HEALTHY
+        assert not final["alerts"]
+    finally:
+        d.close()

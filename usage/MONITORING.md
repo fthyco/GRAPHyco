@@ -47,6 +47,8 @@ finally:
     diagnostics.close()
 ```
 
+Only forwards and backwards inside the same `diagnostics.observe_step(...)` context contribute to that observation. Graph previews, evaluation outside the context and delayed backwards from earlier observations are ignored. Contexts must not overlap. The layer table retains the last recorded per-layer values; it is not a claim that every layer executed in the newest step. The health status and active bottleneck use current-step observations.
+
 ## Missing-gradient policies
 
 ```python
