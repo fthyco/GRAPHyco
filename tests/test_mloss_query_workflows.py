@@ -198,3 +198,37 @@ def test_graph_helpers_public_contract():
     assert find_isolated_nodes(graph)==["c"]
     assert in_degree("b",edges)==2
     assert out_degree("a",edges)==2
+
+
+def test_query_partial_legacy_records(payload):
+    a=payload["architectures"]["First"]
+    a["edges"]["legacy_unstructured_key"]={}
+    q=QueryEngine(payload)
+    assert q.get_neighbors("b")["siblings"]==["c"]
+    assert q.get_siblings("b")==["c"]
+    assert q.query(node="b",step=1)==q.get_node_telemetry("b",step=1)
+    assert q.query(node="a")==q.get_node_telemetry("a")
+    assert q.get_node_telemetry("a",step=1)["parameter_gradient_rms"]==.4
+    payload["step_trajectories"]["First"]=[]
+    assert q.get_node_telemetry("a",step=1)["activation_rms"]==2.
+
+
+def test_renderer_asset_location_and_nested_export(tmp_path):
+    from pathlib import Path
+    from graphyco.visualizer import Renderer
+    renderer=Renderer()
+    assert (Path(renderer.static_dir)/"visualizer.html").is_file()
+    out=tmp_path/"nested"/"report.html"
+    result=renderer.export({"architectures":{}},str(out))
+    assert Path(result)==out
+    assert 'id="embedded-data"' in out.read_text()
+
+
+def test_legacy_ablation_on_cycle_and_diamond():
+    from graphyco.core.primitives import Edge,Node
+    nodes={k:Node(id=k,name=k,purpose="operation") for k in ("a","b","c","d")}
+    diamond=GraphState(nodes=nodes,edges=[Edge("a","b"),Edge("a","c"),Edge("b","d"),Edge("c","d")])
+    result=compute_ablation_map(diamond)
+    assert result=={"a":0.,"b":.25,"c":.25,"d":.25}
+    cyclic=GraphState(nodes={k:v for k,v in nodes.items() if k!="d"},edges=[Edge("a","b"),Edge("b","c"),Edge("c","a")])
+    assert compute_ablation_map(cyclic)==pytest.approx({"a":0.,"b":2/3,"c":1/3})

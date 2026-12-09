@@ -187,3 +187,42 @@ def test_live_window_with_dummy_input():
     finally:
         window.close()
         diag.close()
+
+
+@pytest.mark.parametrize("kind",["file","dict","engine"])
+def test_browser_fallback_exports_real_report(tmp_path,monkeypatch,kind):
+    import builtins
+    import json
+    import webbrowser
+    from pathlib import Path
+    from graphyco.visualizer import gui
+    from graphyco.visualizer.query import QueryEngine
+    payload={"architectures":{"Example":{"summary":{"name":"Example"}}}}
+    path=tmp_path/"benchmark.json"
+    path.write_text(json.dumps(payload))
+    target={"file":str(path),"dict":payload,"engine":QueryEngine(payload)}[kind]
+    original=builtins.__import__
+    def without_qt(name,*args,**kwargs):
+        if name=="PySide6.QtWidgets":
+            raise ImportError("simulated optional backend unavailable")
+        return original(name,*args,**kwargs)
+    opened=[]
+    monkeypatch.setattr(builtins,"__import__",without_qt)
+    monkeypatch.setattr(webbrowser,"open",lambda url:opened.append(url))
+    try:
+        gui.launch_app(data=target)
+        assert len(opened)==1
+        report=Path(opened[0].removeprefix("file://"))
+        assert 'id="embedded-data"' in report.read_text()
+        assert '"Example"' in report.read_text()
+    finally:
+        for url in opened:
+            Path(url.removeprefix("file://")).unlink(missing_ok=True)
+
+
+def test_inline_missing_ipython_reports_actionable_message(monkeypatch,capsys):
+    import sys
+    from graphyco.visualizer import visualize_inline
+    monkeypatch.setitem(sys.modules,"IPython.display",None)
+    visualize_inline({"architectures":{}},steps=1)
+    assert "IPython is not available" in capsys.readouterr().out

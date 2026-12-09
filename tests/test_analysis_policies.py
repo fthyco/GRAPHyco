@@ -259,3 +259,71 @@ def test_contradictory_model_lifecycle_is_reported_not_silently_fixed():
     assert "activation_observed_but_declared_not_executed" in conflicts
     assert "gradient_observed_but_declared_inactive" in conflicts
     assert report["bottleneck"]["max_concentration"] is None
+
+
+@pytest.mark.parametrize("args,kwargs,match",[
+    (("", "layer"), {}, "stable_id"),
+    ((17, "layer"), {}, "stable_id"),
+    (("A", " "), {}, "namespace"),
+    (("A", None), {}, "namespace"),
+    (("A", "layer"), {"physical_index": -1}, "physical_index"),
+    (("A", "layer"), {"physical_index": True}, "physical_index"),
+    (("A", "layer"), {"execution": "invalid"}, "execution"),
+])
+def test_identity_invalid_inputs(args,kwargs,match):
+    with pytest.raises(ValueError,match=match):
+        NodeIdentity(*args,**kwargs)
+
+
+def test_registry_event_disable_and_input_validation():
+    for count in (-1,True):
+        with pytest.raises(ValueError,match="max_events"):
+            NodeIdentityRegistry(max_events=count)
+    registry=NodeIdentityRegistry(max_events=0)
+    with pytest.raises(TypeError,match="NodeIdentity"):
+        registry.register("A")
+    registry.register(NodeIdentity("A","layer",physical_index=0))
+    registry.transition("A",physical_index=None)
+    assert registry.version==2
+    assert registry.history()==()
+    assert registry.snapshot()["A"].physical_index is None
+    with pytest.raises(KeyError):
+        registry.transition("unregistered")
+
+
+def test_empty_and_runtime_only_policy_inputs():
+    from graphyco.observer.analysis_policy import evaluate_with_policy
+    with pytest.raises(TypeError,match="AnalysisPolicy"):
+        evaluate_with_policy(graph(),{},policy=None)
+    with pytest.raises(ValueError,match="non-empty"):
+        compare_analysis_policies(graph(),{},{})
+    report=evaluate_with_policy(graph(),{},policy=policy())
+    assert report["coverage"]["selected_coverage"] is None
+    assert report["coverage"]["eligible_coverage"] is None
+    records={"runtime":record("runtime",1.,2.)}
+    report=evaluate_with_policy(graph(),records,policy=policy())
+    obs=report["observations"]["runtime"]
+    assert obs["lifecycle"]=="unknown"
+    assert obs["lifecycle_source"]=="runtime_record"
+    assert obs["execution"]=="executed"
+    assert report["coverage"]["eligible_coverage"]==1.
+
+
+def test_temporal_classes_and_explicit_legacy_comparison():
+    names=("zero","weak","strong","unstable","one","invalid","missing")
+    g=graph(*names)
+    traj=[
+        {"zero":record("zero",1,0),"weak":record("weak",1,1),"strong":record("strong",1,10),"unstable":record("unstable",1,.1),"one":record("one",1,2),"invalid":record("invalid",1,float("nan"))},
+        {"zero":record("zero",1,0),"weak":record("weak",1,1),"strong":record("strong",1,10),"unstable":record("unstable",1,10)},
+    ]
+    report=evaluate_dynamic_flow(g,traj[-1],trajectory=traj,analysis_policy=policy())
+    t=report["temporal"]
+    assert t["zero"]["classification"]=="intermittent"
+    assert t["weak"]["classification"]=="consistently_weak"
+    assert t["strong"]["classification"]=="consistently_strong"
+    assert t["unstable"]["classification"]=="unstable"
+    assert t["one"]["classification"]=="insufficient_observations"
+    assert t["invalid"]["invalid_gradient_steps"]==1
+    assert t["missing"]["missing_gradient_steps"]==2
+    legacy=evaluate_dynamic_flow(g,traj[-1],trajectory=traj,analysis_policy=AnalysisPolicy())
+    assert legacy["temporal"] is not None

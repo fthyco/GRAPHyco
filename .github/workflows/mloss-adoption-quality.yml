@@ -7,6 +7,7 @@ on:
       - 'tests/test_mloss_query_workflows.py'
       - 'tests/test_mloss_gui_contracts.py'
       - 'tests/test_mloss_diagnostics_contracts.py'
+      - 'tests/test_analysis_policies.py'
       - 'examples/**'
   workflow_dispatch:
 permissions:
