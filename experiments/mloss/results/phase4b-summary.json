@@ -1,0 +1,64 @@
+{
+  "run_id": 48372769333,
+  "workflow_sha": "bdd9416537c1b113f35f36610a61c9743f102c73",
+  "passed": 202,
+  "skipped": 4,
+  "cases": {
+    "mlp_module": {
+      "medians_ms": {
+        "cpu": 2.0119940000000724,
+        "cpu_numpy": 1.856189999998037
+      },
+      "speedup": 1.0839375279482166,
+      "parity": true
+    },
+    "mlp_trace": {
+      "medians_ms": {
+        "cpu": 2.89493650000594,
+        "cpu_numpy": 2.6464329999953407
+      },
+      "speedup": 1.0939013003582698,
+      "parity": true
+    },
+    "residual_cnn_module": {
+      "medians_ms": {
+        "cpu": 7.621856499994806,
+        "cpu_numpy": 6.160113499994679
+      },
+      "speedup": 1.2372915693844584,
+      "parity": true
+    },
+    "residual_cnn_trace": {
+      "medians_ms": {
+        "cpu": 13.256490999999926,
+        "cpu_numpy": 9.763264499994762
+      },
+      "speedup": 1.357792877577683,
+      "parity": true
+    },
+    "attention_module": {
+      "medians_ms": {
+        "cpu": 2.1889269999988414,
+        "cpu_numpy": 2.064605500009975
+      },
+      "speedup": 1.0602156198790837,
+      "parity": true
+    },
+    "attention_trace": {
+      "medians_ms": {
+        "cpu": 4.057969000001549,
+        "cpu_numpy": 3.738149000000135
+      },
+      "speedup": 1.085555712199113,
+      "parity": true
+    }
+  },
+  "failures": [],
+  "source": "verified job log; full paired trial timings remain in artifact",
+  "parallel_run": {
+    "id": 48372769222,
+    "core_matrix_and_gui": "passed",
+    "runtime_diagnostics": "failed before dependency installation because old frozen source assertion detected intentional changes; subsequent tests unavailable"
+  },
+  "scope": "experimental optional CPU backend; default unchanged; snapshot parity at registered tolerances on tested cases"
+}

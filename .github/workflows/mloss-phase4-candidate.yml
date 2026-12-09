@@ -1,0 +1,66 @@
+name: MLOSS Phase 4C candidate runtime verification
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-phase4-candidate.yml'
+      - 'experiments/mloss/benchmarks/performance/candidate_memory.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  candidate-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify candidate and install dependencies
+        run: |
+          mkdir -p /tmp/mloss-candidate
+          git diff --exit-code bdd9416537c1b113f35f36610a61c9743f102c73 HEAD -- src pyproject.toml
+          git rev-parse HEAD > /tmp/mloss-candidate/sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[dev]' pytest-cov
+          python -m pip check
+          python -m pip freeze > /tmp/mloss-candidate/dependencies.txt
+      - name: Full regression and coverage
+        run: |
+          set -o pipefail
+          python -m pytest -ra --cov=graphyco --cov-branch --cov-report=term-missing --cov-report=json:/tmp/mloss-candidate/coverage.json 2>&1 | tee /tmp/mloss-candidate/tests.log
+          python - <<'PY'
+          import json
+          d=json.load(open('/tmp/mloss-candidate/coverage.json'))
+          files=[v['summary'] for k,v in d['files'].items() if any('/graphyco/'+x+'/' in '/'+k for x in ('core','bridge','observer'))]
+          assert files
+          for name,hit,total in [('line','covered_lines','num_statements'),('branch','covered_branches','num_branches')]:
+              a,b=sum(x[hit] for x in files),sum(x[total] for x in files)
+              print(name,a,b,100*a/b)
+              assert a/b >= (.95 if name=='line' else .90)
+          PY
+      - name: CPU Gloo
+        run: |
+          set -o pipefail
+          python -m torch.distributed.run --standalone --nnodes=1 --nproc-per-node=2 benchmarks/ddp_parity.py 2>&1 | tee /tmp/mloss-candidate/ddp.log
+      - name: CPU Inductor
+        run: |
+          set -o pipefail
+          python -m pytest -ra tests/test_multirank_inductor_cpu.py 2>&1 | tee /tmp/mloss-candidate/inductor.log
+      - name: Long run legacy CPU path
+        run: python experiments/mloss/benchmarks/performance/candidate_memory.py --steps 2000 --stats-backend cpu --output /tmp/mloss-candidate/memory-cpu.json
+      - name: Long run optional NumPy path
+        run: python experiments/mloss/benchmarks/performance/candidate_memory.py --steps 2000 --stats-backend cpu_numpy --output /tmp/mloss-candidate/memory-numpy.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p4c-candidate-runtime
+          path: /tmp/mloss-candidate
+          if-no-files-found: error
