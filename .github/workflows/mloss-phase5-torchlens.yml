@@ -1,0 +1,44 @@
+name: MLOSS Phase 5A specialized TorchLens comparison
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-phase5-torchlens.yml'
+      - 'experiments/mloss/benchmarks/specialized/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  torchlens:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install pinned comparator
+        run: |
+          mkdir -p /tmp/mloss-torchlens
+          git diff --exit-code 2501e3f1f5d460a471878ca939719f4bd977feef HEAD -- src pyproject.toml
+          git rev-parse HEAD > /tmp/mloss-torchlens/sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . 'torchlens==2.20.0'
+          python -m pip check
+          python -m pip freeze > /tmp/mloss-torchlens/dependencies.txt
+      - name: Compare matched activation observations
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/specialized/torchlens_forward.py /tmp/mloss-torchlens/report.json 2>&1 | tee /tmp/mloss-torchlens/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p5a-torchlens
+          path: /tmp/mloss-torchlens
+          if-no-files-found: error

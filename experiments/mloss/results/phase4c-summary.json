@@ -1,0 +1,33 @@
+{
+  "run_id": 48373376567,
+  "workflow_sha": "2501e3f1f5d460a471878ca939719f4bd977feef",
+  "passed": 202,
+  "skipped": 4,
+  "core_line": {
+    "covered": 1530,
+    "total": 1589
+  },
+  "core_branch": {
+    "covered": 496,
+    "total": 542
+  },
+  "gloo_ranks_passed": 2,
+  "inductor_passed": 4,
+  "memory": {
+    "cpu": {
+      "steps": 2000,
+      "captured": 250,
+      "retained": 16,
+      "rss_growth_mib": 0.03515625,
+      "heap_growth_mib": 0.009511947631835938
+    },
+    "cpu_numpy": {
+      "steps": 2000,
+      "captured": 250,
+      "retained": 16,
+      "rss_growth_mib": 0.0390625,
+      "heap_growth_mib": 0.009047508239746094
+    }
+  },
+  "source": "verified run logs; Gloo and Inductor use existing default backend; memory tests exercise both; physical GPU not tested"
+}
