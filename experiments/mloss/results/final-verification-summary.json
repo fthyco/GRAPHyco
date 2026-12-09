@@ -1,0 +1,94 @@
+{
+  "scientific_run": {
+    "id": 48377549228,
+    "head": "a3524ff6c91df6fcbdd6ed10f797a5318450dfa0",
+    "scientific_jobs_passed": 7,
+    "evidence_collector": "passed",
+    "release_job": "failed on unused test import, recovered separately",
+    "artifact_id": 16322637605
+  },
+  "release_recovery": {
+    "id": 48378489801,
+    "head": "5b09e3637ece0b3f422054f0df193eab52778463",
+    "artifact_id": 16322472588,
+    "passed": 202,
+    "skipped": 4,
+    "core_line": {
+      "covered": 1530,
+      "total": 1589
+    },
+    "core_branch": {
+      "covered": 496,
+      "total": 542
+    },
+    "ruff": "passed",
+    "bandit_medium_high_gate": "passed",
+    "wheel": "built, twine checked and installed outside checkout",
+    "sdist": "built, twine checked and installed outside checkout",
+    "quickstart": "passed on both distributions",
+    "cli_and_assets": "passed",
+    "selected_doc_links": "passed"
+  },
+  "optimization_repeat": {
+    "run_id": 48378489683,
+    "cases": {
+      "mlp_module": {
+        "medians_ms": {
+          "cpu": 1.7127409999986298,
+          "cpu_numpy": 1.5460999999987735
+        },
+        "speedup": 1.1077815147791144,
+        "parity": true
+      },
+      "mlp_trace": {
+        "medians_ms": {
+          "cpu": 2.3708924999965575,
+          "cpu_numpy": 2.2014210000023127
+        },
+        "speedup": 1.0769827761223623,
+        "parity": true
+      },
+      "residual_cnn_module": {
+        "medians_ms": {
+          "cpu": 6.127246500000183,
+          "cpu_numpy": 5.136737499995547
+        },
+        "speedup": 1.1928284246577705,
+        "parity": true
+      },
+      "residual_cnn_trace": {
+        "medians_ms": {
+          "cpu": 11.196475500000247,
+          "cpu_numpy": 8.604773999998372
+        },
+        "speedup": 1.301193442152271,
+        "parity": true
+      },
+      "attention_module": {
+        "medians_ms": {
+          "cpu": 1.8760820000025547,
+          "cpu_numpy": 1.7781829999918841
+        },
+        "speedup": 1.0550556382617073,
+        "parity": true
+      },
+      "attention_trace": {
+        "medians_ms": {
+          "cpu": 3.4891900000033615,
+          "cpu_numpy": 3.1231565000027217
+        },
+        "speedup": 1.117199858540653,
+        "parity": true
+      }
+    },
+    "failures": []
+  },
+  "limitations": [
+    "No published new release; built candidate still uses 0.2.0 metadata, so must choose a distinct version before actual publication.",
+    "Physical GPU unverified; external independent use unverified.",
+    "Full-package coverage was not recomputed from raw artifact here; core coverage is not package-wide coverage.",
+    "Raw distributions and reports retained in Actions artifacts, subject to retention; this file and previous summaries are log-derived evidence.",
+    "No superiority claim over specialized competitors; Comgra and DeepDataProfiler checks are capability probes."
+  ],
+  "source": "verified completed job statuses and decoded logs"
+}
