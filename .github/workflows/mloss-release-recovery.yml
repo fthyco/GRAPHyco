@@ -1,0 +1,95 @@
+name: MLOSS release readiness recovery
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-release-recovery.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  CANDIDATE: a3524ff6c91df6fcbdd6ed10f797a5318450dfa0
+jobs:
+  release-readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          mkdir -p evidence/release
+          git diff --exit-code "$CANDIDATE" HEAD -- src pyproject.toml
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[dev]' pytest-cov twine ruff==0.14.6 bandit==1.9.2
+          python -m pip check
+          python -m pip freeze > evidence/release/dependencies.txt
+      - name: Regression, coverage and static audit
+        run: |
+          set -o pipefail
+          python -m compileall -q src tests experiments/mloss/final
+          python -m pytest -ra --cov=graphyco --cov-branch --cov-report=json:evidence/release/coverage.json 2>&1 | tee evidence/release/tests.log
+          python - <<'PY'
+          import json
+          d=json.load(open('evidence/release/coverage.json'))
+          core=[v['summary'] for k,v in d['files'].items() if any('/graphyco/'+x+'/' in '/'+k for x in ('core','bridge','observer'))]
+          assert core
+          for label,hit,total,target in [('line','covered_lines','num_statements',.95),('branch','covered_branches','num_branches',.90)]:
+              a,b=sum(x[hit] for x in core),sum(x[total] for x in core)
+              print(label,a,b,100*a/b)
+              assert b and a/b>=target
+          PY
+          ruff check --select E4,E7,E9,F src tests benchmarks
+          bandit -r src/graphyco -ll -ii -f json -o evidence/release/bandit.json
+      - name: Build and check package
+        run: |
+          python -m build
+          python -m twine check dist/*
+          sha256sum dist/* > evidence/release/distribution-sha256.txt
+          cp dist/* evidence/release/
+      - name: Exercise installed distributions and quickstart
+        run: |
+          for kind in wheel sdist; do
+            python -m venv --system-site-packages "/tmp/mloss-$kind"
+            if [ "$kind" = wheel ]; then package=$(realpath dist/*.whl); else package=$(realpath dist/*.tar.gz); fi
+            "/tmp/mloss-$kind/bin/python" -m pip install --no-deps --force-reinstall "$package"
+            cp experiments/mloss/final/quickstart.py "/tmp/mloss-quickstart.py"
+            (cd /tmp && "/tmp/mloss-$kind/bin/python" -c 'import graphyco; assert "site-packages" in graphyco.__file__, graphyco.__file__' && "/tmp/mloss-$kind/bin/python" /tmp/mloss-quickstart.py && "/tmp/mloss-$kind/bin/graphyco" --model resnet --steps 1 --query summary > "/tmp/mloss-$kind-cli.json")
+            "/tmp/mloss-$kind/bin/python" - <<'PY'
+          from importlib.resources import files
+          assets=files('graphyco.visualizer').joinpath('static')
+          for name in ('visualizer.html','visualizer.css','visualizer.js'):
+              assert assets.joinpath(name).is_file(), name
+          PY
+            python -m json.tool "/tmp/mloss-$kind-cli.json" >/dev/null
+            cp "/tmp/mloss-$kind-cli.json" evidence/release/
+          done
+      - name: Documentation relative links
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          docs=[Path(x) for x in ('README.md','usage/README.md','docs/MLOSS_QUICKSTART.md','experiments/mloss/final/RELATED_TOOLS.md','experiments/mloss/final/PAPER_OUTLINE.md')]
+          errors=[]
+          for doc in docs:
+              for link in re.findall(r'\]\(([^)]+)\)',doc.read_text()):
+                  if '://' in link or link.startswith('#'): continue
+                  target=link.split('#')[0]
+                  if target and not (doc.parent/target).exists(): errors.append((str(doc),target))
+          assert not errors, errors
+          print('Selected documentation links passed')
+          PY
+          cp docs/MLOSS_QUICKSTART.md evidence/release/
+          cp experiments/mloss/final/{RELATED_TOOLS,PAPER_OUTLINE,PROTOCOL}.md evidence/release/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recovered-release-readiness
+          path: evidence/release
+          if-no-files-found: warn

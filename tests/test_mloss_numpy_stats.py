@@ -4,7 +4,7 @@ import pytest
 import torch
 from torch import nn
 from graphyco.observer.grad_observer import compute_tensor_stats
-from graphyco.bridge.grad_bridge import DynamicExecutionBridge, LiveTrainingMonitor
+from graphyco.bridge.grad_bridge import DynamicExecutionBridge
 
 @pytest.mark.parametrize("dtype",[torch.float32,torch.float64])
 @pytest.mark.parametrize("kind",["empty","zero","singleton","random","transposed","nonfinite","extreme","rounding","tiny","large"])
