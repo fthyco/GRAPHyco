@@ -1,0 +1,18 @@
+{
+  "run_id": 48368607313,
+  "workflow_sha": "45d4e0a5bafacd5d95baa37f703b0425c72324b3",
+  "passed": 162,
+  "failed": 0,
+  "skipped": 4,
+  "xfail": 0,
+  "core_line": {
+    "covered": 1446,
+    "total": 1576
+  },
+  "core_branch": {
+    "covered": 446,
+    "total": 534
+  },
+  "invariants_combined_percent": 100,
+  "scope": "Python 3.11 CPU; both formerly expected failures now pass; no full compatibility matrix re-run yet"
+}
