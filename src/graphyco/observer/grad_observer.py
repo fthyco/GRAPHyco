@@ -4,6 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+import numpy as np
 import torch
 import torch.nn as nn
 from torch.fx import GraphModule, Interpreter, Node as FxNode
@@ -58,13 +59,16 @@ def compute_tensor_stats(
     """Compute exact summary fields, optionally reducing on the tensor device.
 
     backend='cpu' retains the historical float64 CPU reduction path.
+    backend='cpu_numpy' opts into NumPy float64 reductions for bounded finite
+    dense CPU tensors, falling back to the historical CPU path otherwise.
+    Floating-point reductions may differ slightly in rounding.
     backend='device' reduces on the source device and transfers a small
     packed vector of scalar statistics to the host once. On CUDA, this
     avoids copying the entire activation/gradient tensor to CPU, though
     double precision reductions may still be expensive on some GPUs.
     """
-    if backend not in ("cpu", "device"):
-        raise ValueError("stats backend must be 'cpu' or 'device'")
+    if backend not in ("cpu", "device", "cpu_numpy"):
+        raise ValueError("stats backend must be 'cpu', 'device', or 'cpu_numpy'")
     if t is None:
         return None
 
@@ -87,6 +91,37 @@ def compute_tensor_stats(
             normalized_magnitude=0.0,
             fixed_point_rms=0,
         )
+
+    # Optional fast path for ordinary, finite CPU tensors. Keep the legacy
+    # backend as the reference and fall back for exceptional numeric ranges,
+    # unsupported tensor types and potential fixed-point rounding boundaries.
+    if (
+        backend == "cpu_numpy"
+        and t.device.type == "cpu"
+        and t.layout == torch.strided
+        and t.dtype in (torch.float32, torch.float64)
+        and numel <= 65536
+    ):
+        with torch.no_grad():
+            values = t.detach().flatten().to(dtype=torch.float64).numpy()
+            if np.isfinite(values).all():
+                absolute = np.abs(values)
+                largest = float(absolute.max())
+                if largest == 0.0 or 1e-100 <= largest <= 1e4:
+                    l2 = math.sqrt(float(np.sum(values * values)))
+                    rms = l2 / math.sqrt(numel)
+                    scaled = rms * scale
+                    # Near half-integer boundaries retain reference rounding.
+                    if math.isfinite(scaled) and abs(scaled) < 1e12 and abs(scaled - math.floor(scaled) - 0.5) > 1e-6:
+                        return TensorStats(
+                            numel=numel, mean=float(values.mean()),
+                            std=float(values.std(ddof=0)) if numel > 1 else 0.0,
+                            min_val=float(values.min()), max_val=float(values.max()),
+                            l1_norm=float(absolute.sum()), l2_norm=l2, rms=rms,
+                            zero_fraction=float(np.count_nonzero(values == 0.0)) / numel,
+                            non_finite_fraction=0.0, normalized_magnitude=rms,
+                            fixed_point_rms=int(round(scaled)),
+                        )
 
     if backend == "device":
         with torch.no_grad():
@@ -246,8 +281,8 @@ class FXGradObserver(Interpreter):
         stats_backend: str = "cpu",
     ):
         super().__init__(module)
-        if stats_backend not in ("cpu", "device"):
-            raise ValueError("stats_backend must be 'cpu' or 'device'")
+        if stats_backend not in ("cpu", "device", "cpu_numpy"):
+            raise ValueError("stats_backend must be 'cpu', 'device', or 'cpu_numpy'")
         self.record_edges = record_edges
         self.stats_backend = stats_backend
         self.reset()
@@ -387,8 +422,8 @@ class ModuleGradObserver:
 
     def __init__(self, model: nn.Module, stats_backend: str = "cpu"):
         self.model = model
-        if stats_backend not in ("cpu", "device"):
-            raise ValueError("stats_backend must be 'cpu' or 'device'")
+        if stats_backend not in ("cpu", "device", "cpu_numpy"):
+            raise ValueError("stats_backend must be 'cpu', 'device', or 'cpu_numpy'")
         self.stats_backend = stats_backend
         self.handles: List[Any] = []
         self.enabled = True

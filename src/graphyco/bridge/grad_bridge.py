@@ -133,8 +133,8 @@ class DynamicExecutionBridge:
         self.mode = mode
         self.concrete_args = concrete_args
         self.record_edges = record_edges
-        if stats_backend not in ("cpu", "device"):
-            raise ValueError("stats_backend must be 'cpu' or 'device'")
+        if stats_backend not in ("cpu", "device", "cpu_numpy"):
+            raise ValueError("stats_backend must be 'cpu', 'device', or 'cpu_numpy'")
         self.stats_backend = stats_backend
         self.analysis_policy = analysis_policy
         self.identity_registry = identity_registry
@@ -406,8 +406,8 @@ class LiveTrainingMonitor:
         self.concrete_args = concrete_args
         self.log_interval = max(1, log_interval)
         self.record_edges = record_edges
-        if stats_backend not in ("cpu", "device"):
-            raise ValueError("stats_backend must be 'cpu' or 'device'")
+        if stats_backend not in ("cpu", "device", "cpu_numpy"):
+            raise ValueError("stats_backend must be 'cpu', 'device', or 'cpu_numpy'")
         self.stats_backend = stats_backend
         self.analysis_policy = analysis_policy
         self.identity_registry = identity_registry

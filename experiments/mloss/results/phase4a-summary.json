@@ -1,0 +1,49 @@
+{
+  "run_id": 48371896980,
+  "workflow_sha": "36b18fcdbbe8eeee6cb3f2d850d8f494c0be3080",
+  "jobs_passed": 7,
+  "python_versions": [
+    "3.9",
+    "3.10",
+    "3.11",
+    "3.12",
+    "3.13"
+  ],
+  "per_version": {
+    "passed": 180,
+    "skipped": 4
+  },
+  "gui_passed": 3,
+  "inductor_passed": 4,
+  "gloo_ranks_passed": 2,
+  "memory": {
+    "steps": 2000,
+    "captured_steps": 250,
+    "retained": 16,
+    "rss_growth_mib": 0.0546875,
+    "python_heap_growth_mib": 0.02257061004638672
+  },
+  "overhead": {
+    "mlp": {
+      "module": 12.107436604791843,
+      "trace_no_edges": 15.099219982315839,
+      "trace_edges": 16.847419863116844
+    },
+    "residual_cnn": {
+      "module": 4.1847391595606025,
+      "trace_no_edges": 6.089561722529821,
+      "trace_edges": 8.740224448247222
+    },
+    "attention": {
+      "module": 3.7605922766449376,
+      "trace_no_edges": 5.639943579810918,
+      "trace_edges": 6.455995428785404
+    }
+  },
+  "hotspots": [
+    "compute_tensor_stats",
+    "evaluate_dynamic_flow",
+    "compute_forward_backward_alignment"
+  ],
+  "source": "verified job logs and workflow conclusions; CPU only; raw profiling artifact retained"
+}

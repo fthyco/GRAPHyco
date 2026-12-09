@@ -1,0 +1,46 @@
+name: MLOSS Phase 4B optional CPU statistics optimization
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-phase4-optimization.yml'
+      - 'tests/test_mloss_numpy_stats.py'
+      - 'experiments/mloss/benchmarks/performance/compare_cpu_stats.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  optional-cpu-optimization:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare environment
+        run: |
+          mkdir -p /tmp/mloss-optimization
+          git rev-parse HEAD > /tmp/mloss-optimization/sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[dev]'
+          python -m pip freeze > /tmp/mloss-optimization/dependencies.txt
+      - name: Regression suite
+        run: |
+          set -o pipefail
+          python -m pytest -ra --junitxml=/tmp/mloss-optimization/junit.xml 2>&1 | tee /tmp/mloss-optimization/tests.log
+      - name: Paired backend measurement
+        if: '!cancelled()'
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/performance/compare_cpu_stats.py /tmp/mloss-optimization/report.json 2>&1 | tee /tmp/mloss-optimization/benchmark.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p4b-optional-cpu-optimization
+          path: /tmp/mloss-optimization
+          if-no-files-found: error
