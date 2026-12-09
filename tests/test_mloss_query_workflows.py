@@ -106,3 +106,41 @@ def test_monitor_export_and_errors(tmp_path):
     assert compute_ablation_map(GraphState())=={}
     with pytest.raises(TypeError,match="Cannot extract"):
         extract_benchmark_json(object())
+
+
+def test_query_dispatch_extended(payload):
+    q=QueryEngine(payload)
+    assert q.query(node="a",metric="not_a_metric")==q.get_node_telemetry("a")
+    assert q.query(category="Type II")==q.get_nodes(category="Type II")
+    assert q.query(metric="steps",step=1)==q.get_step_trajectory(step=1)
+    assert q.query()==payload["architectures"]["First"]
+    assert query_metrics(payload,metric="description").equals(q.describe())
+    assert query_metrics(payload,metric="comparison").equals(q.describe(siblings=True))
+    assert query_metrics(payload,metric="bottlenecks")==q.get_bottlenecks()
+    assert query_metrics(payload,metric="nodes")==q.get_nodes()
+    assert query_metrics(payload,metric="attenuation")==q.get_attenuation()
+    assert query_metrics(payload,metric="anomalies")==q.get_anomalies()
+    assert q.data is payload
+
+def test_canonical_and_preexisting_export(tmp_path,payload):
+    p=tmp_path/"existing.json"
+    assert extract_benchmark_json(payload,export_path=str(p)) is payload
+    assert json.loads(p.read_text())==payload
+    data=extract_benchmark_json("all",steps=1,export_path=str(tmp_path/"all.json"))
+    assert len(data["architectures"])==5
+    assert all(len(v)==1 for v in data["step_trajectories"].values())
+    assert set(data["architectures"])==set(data["ablation_validation"])
+
+def test_cli_canonical_and_default_file(tmp_path,monkeypatch,capsys,payload):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys,"argv",["graphyco","--model","mlp","--steps","1","--query","architectures"])
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("graphyco.visualizer",run_name="__main__")
+    assert exc.value.code==0
+    assert json.loads(capsys.readouterr().out)==["Sequential MLP"]
+    (tmp_path/"dynamic_flow_benchmark.json").write_text(json.dumps(payload))
+    monkeypatch.setattr(sys,"argv",["graphyco","--query","architectures"])
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("graphyco.visualizer",run_name="__main__")
+    assert exc.value.code==0
+    assert json.loads(capsys.readouterr().out)==["First","Second"]

@@ -108,6 +108,12 @@ class VisualizerDesktopApp(QMainWindow):
             self._render_graph_view()
         if hasattr(self, "invariants_table"):
             self._populate_invariants_table()
+        # A live-only window initially hides these pages. Loading a benchmark
+        # makes them available without replacing their owned widgets.
+        if hasattr(self, "_tab_graph") and self.tabs.indexOf(self._tab_graph) < 0:
+            self.tabs.addTab(self._tab_graph, "Graph Flow && Telemetry")
+        if hasattr(self, "_tab_inv") and self.tabs.indexOf(self._tab_inv) < 0:
+            self.tabs.addTab(self._tab_inv, "Invariant && Bottleneck Inspector")
 
     def _render_graph_view(self) -> None:
         """Renders graph via Renderer assembly — no string surgery or external file dependency."""
@@ -227,7 +233,9 @@ class VisualizerDesktopApp(QMainWindow):
         main_layout.addWidget(self.tabs)
 
         # ── Tab 1: Interactive Graph Flow View ──
-        tab_graph = QWidget()
+        # Parent even pages that are not inserted into the tab widget yet.
+        # Otherwise Python can collect the unowned page and delete its Qt children.
+        tab_graph = self._tab_graph = QWidget(self.tabs)
         layout_graph = QVBoxLayout(tab_graph)
         layout_graph.setContentsMargins(0, 0, 0, 0)
 
@@ -259,7 +267,7 @@ class VisualizerDesktopApp(QMainWindow):
             self.tabs.addTab(tab_graph, "Graph Flow && Telemetry")
 
         # ── Tab 2: Live Training Diagnostics ──
-        tab_diag = QWidget()
+        tab_diag = QWidget(self.tabs)
         layout_diag = QVBoxLayout(tab_diag)
 
         # Header Cards
@@ -316,7 +324,7 @@ class VisualizerDesktopApp(QMainWindow):
             self.tabs.setCurrentWidget(tab_diag)
 
         # ── Tab 3: Invariant & Bottleneck Inspector ──
-        tab_inv = QWidget()
+        tab_inv = self._tab_inv = QWidget(self.tabs)
         layout_inv = QVBoxLayout(tab_inv)
 
         lbl_inv_title = QLabel("Topological and Dynamic Graph Invariants:")

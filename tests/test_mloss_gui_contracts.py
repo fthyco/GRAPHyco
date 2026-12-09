@@ -30,10 +30,18 @@ def test_live_panel_and_file_dialog(tmp_path, monkeypatch):
     app=QApplication.instance() or QApplication([])
     assert app is not None
     model=nn.Sequential(nn.Linear(2,2),nn.ReLU())
+    with torch.no_grad():
+        model[0].weight.fill_(1.)
+        model[0].bias.zero_()
     diag=LiveTrainingDiagnostics(model)
     window=VisualizerDesktopApp(diagnostics=diag)
     window.live_timer.stop()
     try:
+        import gc
+        from shiboken6 import isValid
+        gc.collect()
+        assert isValid(window.web_view)
+        assert window.tabs.count()==1
         window._poll_live_diagnostics()
         for step,scale in enumerate((1.0,100.0,float("nan")),1):
             with diag.observe_step(step,loss=0.5):
@@ -54,8 +62,12 @@ def test_live_panel_and_file_dialog(tmp_path, monkeypatch):
         monkeypatch.setattr(gui.QFileDialog,"getOpenFileName",lambda *a,**kw:(str(p),""))
         window._open_json_dialog()
         assert window.query_engine.get_summary()["name"]=="Example"
+        assert window.tabs.count()==3
+        assert window.tabs.indexOf(window._tab_graph)>=0
+        assert window.tabs.indexOf(window._tab_inv)>=0
         assert "valid.json" in window.status_bar.currentMessage()
         window.load_data(QueryEngine(payload))
+        assert window.tabs.count()==3
         monkeypatch.setattr(gui.QFileDialog,"getOpenFileName",lambda *a,**kw:("",""))
         window._open_json_dialog()
         bad=tmp_path/"invalid.json"
