@@ -1,0 +1,10 @@
+{
+  "run_id": 48374436123,
+  "workflow_sha": "61fb1713afb5d38b0187f378dfe679fc005d5679",
+  "job_id": 148555225822,
+  "status": "failed_before_comparison",
+  "reason": "TorchLens 2.20.0 import raises ModuleNotFoundError: No module named 'PIL'",
+  "comparator_installed": true,
+  "cases_executed": 0,
+  "remediation": "Explicitly install Pillow and check comparator import; keep pinned TorchLens version and original comparison protocol unchanged."
+}
