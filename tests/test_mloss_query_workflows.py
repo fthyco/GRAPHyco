@@ -144,3 +144,57 @@ def test_cli_canonical_and_default_file(tmp_path,monkeypatch,capsys,payload):
         runpy.run_module("graphyco.visualizer",run_name="__main__")
     assert exc.value.code==0
     assert json.loads(capsys.readouterr().out)==["First","Second"]
+
+
+def test_state_and_bridge_inputs(tmp_path):
+    from graphyco.bridge.grad_bridge import DynamicExecutionBridge
+    model=nn.Sequential(nn.Linear(2,3),nn.ReLU(),nn.Linear(3,1))
+    b=DynamicExecutionBridge(model)
+    try:
+        state=b.step(inputs=torch.ones(2,2))
+        q=QueryEngine(state,arch_name="State")
+        assert len(q.list_architectures())==1
+        assert q.data["step_trajectories"]
+        data=extract_benchmark_json(b,inputs=torch.ones(2,2),steps=1,export_path=str(tmp_path/"bridge.json"))
+        assert len(next(iter(data["step_trajectories"].values())))==2
+        assert b.step(inputs=torch.ones(2,2)).node_records
+    finally:
+        b.close()
+
+def test_missing_pandas_reports_optional_dependency(payload,monkeypatch):
+    monkeypatch.setitem(sys.modules,"pandas",None)
+    with pytest.raises(ImportError,match=r"graphyco\[query\]"):
+        QueryEngine(payload).describe()
+
+def test_module_inventory_metadata():
+    from graphyco.bridge import module_to_graph
+    model=nn.ModuleDict({"linear":nn.Linear(2,3,bias=False),"conv":nn.Conv1d(2,3,1),"bn":nn.BatchNorm1d(3),"attention":nn.MultiheadAttention(4,2),"rnn":nn.GRU(2,3),"dropout":nn.Dropout(.2),"norm":nn.LayerNorm(4),"embedding":nn.Embedding(8,4)})
+    graph=module_to_graph(model)
+    nodes={n.name:set(n.attributes) for n in graph.nodes.values()}
+    assert {"in=2","out=3"}<=nodes["linear"]
+    assert "bias" not in nodes["linear"]
+    assert "in_ch=2" in nodes["conv"]
+    assert "features=3" in nodes["bn"]
+    assert "heads=2" in nodes["attention"]
+    assert "hidden=3" in nodes["rnn"]
+    assert "p=0.2" in nodes["dropout"]
+    assert "shape=(4,)" in nodes["norm"]
+    assert "num=8" in nodes["embedding"]
+    leaf=module_to_graph(model,include_containers=False,min_params=1)
+    assert not leaf.edges
+    assert "dropout" not in [n.name for n in leaf.nodes.values()]
+
+def test_graph_helpers_public_contract():
+    from graphyco.core.graph import build_adjacency_map,compute_local_density,compute_graph_density,find_isolated_nodes,in_degree,out_degree
+    from graphyco.core.primitives import Edge,Node,GraphState,SCALE
+    nodes={k:Node(id=k,name=k,purpose="operation") for k in ("a","b","c")}
+    edges=[Edge("a","b"),Edge("a","b")]
+    graph=GraphState(nodes=nodes,edges=edges)
+    assert build_adjacency_map(edges)=={"a":["b","b"]}
+    assert compute_local_density("a",graph)==SCALE
+    assert compute_local_density("c",graph)==0
+    assert compute_local_density("a",GraphState())==0
+    assert compute_graph_density(GraphState())==0
+    assert find_isolated_nodes(graph)==["c"]
+    assert in_degree("b",edges)==2
+    assert out_degree("a",edges)==2

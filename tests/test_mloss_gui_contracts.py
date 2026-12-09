@@ -104,3 +104,85 @@ def test_desktop_export_and_public_entrypoints(tmp_path):
     launch_app(data=payload,open_browser=False)
     with pytest.raises(AttributeError):
         getattr(graphyco,"nonexistent_export")
+
+
+def test_visualize_model_and_default_file(tmp_path,monkeypatch):
+    import json
+    import torch
+    from torch import nn
+    from graphyco import bridge
+    from graphyco.visualizer import gui
+    monkeypatch.chdir(tmp_path)
+    model=nn.Sequential(nn.Linear(2,3),nn.Tanh(),nn.Linear(3,1))
+    bridge.visualize(model,inputs=torch.ones(2,2),steps=1,open_browser=False,export_json="benchmark.json",export_html="model.html")
+    payload=json.loads((tmp_path/"benchmark.json").read_text())
+    assert len(payload["architectures"])==1
+    assert (tmp_path/"model.html").is_file()
+    assert bridge.extract_benchmark_json(payload) is payload
+    (tmp_path/"dynamic_flow_benchmark.json").write_text(json.dumps(payload))
+    bridge.launch_app(open_browser=False)
+    gui.visualize(open_browser=False)
+    monkeypatch.setattr(gui,"HAS_WEBENGINE",False)
+    app=QApplication.instance() or QApplication([])
+    assert app is not None
+    window=VisualizerDesktopApp(data=payload)
+    try:
+        assert window.web_view is None
+        assert window.invariants_table.rowCount()>0
+        window._render_graph_view()
+        window.load_data({"architectures":{}})
+    finally:
+        window.close()
+
+def test_gui_cli_launches_existing_application(tmp_path,monkeypatch,capsys):
+    import json
+    import sys
+    import pytest
+    from graphyco.visualizer import gui
+    from graphyco.visualizer.__main__ import main
+    app=QApplication.instance() or QApplication([])
+    assert app is not None
+    # Only the event-loop boundary is replaced; real windows are constructed.
+    actual=gui.launch_desktop_app
+    windows=[]
+    def launch(**kw):
+        window=actual(**kw)
+        windows.append(window)
+        return window
+    monkeypatch.setattr(gui,"launch_desktop_app",launch)
+    monkeypatch.setattr(QApplication,"exec",lambda self:0)
+    p=tmp_path/"model.json"
+    p.write_text(json.dumps({"architectures":{"Example":{"summary":{"name":"Example"}}}}))
+    try:
+        for argv,expected in ((["graphyco","--json",str(p)],"Example"),(["graphyco","--model","mlp","--steps","1"],"Sequential MLP")):
+            monkeypatch.setattr(sys,"argv",argv)
+            with pytest.raises(SystemExit) as exc:
+                main()
+            assert exc.value.code==0
+            assert windows[-1].query_engine.default_arch==expected
+        assert "[Visualizer]" in capsys.readouterr().out
+    finally:
+        for window in windows:window.close()
+
+def test_live_window_with_dummy_input():
+    import torch
+    from torch import nn
+    from graphyco.visualizer.diagnostics import LiveTrainingDiagnostics
+    app=QApplication.instance() or QApplication([])
+    assert app is not None
+    model=nn.Sequential(nn.Linear(2,2),nn.Tanh())
+    diag=LiveTrainingDiagnostics(model,dummy_input=torch.ones(2,2))
+    window=VisualizerDesktopApp(diagnostics=diag)
+    try:
+        window.live_timer.stop()
+        assert window.tabs.count()==3
+        assert window.query_engine is not None
+        with diag.observe_step(1):
+            with torch.no_grad():
+                model(torch.ones(2,2))
+        window._poll_live_diagnostics()
+        assert window.card_loss.text()=="Loss: N/A"
+        assert window.card_bneck.text()=="Bottleneck: None"
+    finally:
+        window.close()
+        diag.close()
