@@ -1,0 +1,163 @@
+{
+  "run_id": 48404383255,
+  "workflow_sha": "d28a556d543ade03c7d491197748d117046b76ee",
+  "passed": 245,
+  "failed": 0,
+  "skipped": 3,
+  "full_package": {
+    "covered_lines": 2567,
+    "num_statements": 2663,
+    "percent_covered": 95.18342201064128,
+    "percent_covered_display": "95",
+    "missing_lines": 96,
+    "excluded_lines": 3,
+    "percent_statements_covered": 96.39504318437852,
+    "percent_statements_covered_display": "96",
+    "num_branches": 908,
+    "num_partial_branches": 68,
+    "covered_branches": 832,
+    "missing_branches": 76,
+    "percent_branches_covered": 91.62995594713657,
+    "percent_branches_covered_display": "92"
+  },
+  "modules": {
+    "src/graphyco/__init__.py": {
+      "covered_lines": 18,
+      "num_statements": 22,
+      "covered_branches": 2,
+      "num_branches": 4
+    },
+    "src/graphyco/bridge/__init__.py": {
+      "covered_lines": 13,
+      "num_statements": 13,
+      "covered_branches": 0,
+      "num_branches": 0
+    },
+    "src/graphyco/bridge/grad_bridge.py": {
+      "covered_lines": 277,
+      "num_statements": 280,
+      "covered_branches": 103,
+      "num_branches": 106
+    },
+    "src/graphyco/bridge/torch_bridge.py": {
+      "covered_lines": 143,
+      "num_statements": 145,
+      "covered_branches": 59,
+      "num_branches": 62
+    },
+    "src/graphyco/core/__init__.py": {
+      "covered_lines": 6,
+      "num_statements": 6,
+      "covered_branches": 0,
+      "num_branches": 0
+    },
+    "src/graphyco/core/evaluation.py": {
+      "covered_lines": 99,
+      "num_statements": 104,
+      "covered_branches": 30,
+      "num_branches": 34
+    },
+    "src/graphyco/core/graph.py": {
+      "covered_lines": 65,
+      "num_statements": 67,
+      "covered_branches": 26,
+      "num_branches": 28
+    },
+    "src/graphyco/core/invariants.py": {
+      "covered_lines": 62,
+      "num_statements": 62,
+      "covered_branches": 40,
+      "num_branches": 40
+    },
+    "src/graphyco/core/metric_contracts.py": {
+      "covered_lines": 3,
+      "num_statements": 3,
+      "covered_branches": 0,
+      "num_branches": 0
+    },
+    "src/graphyco/core/primitives.py": {
+      "covered_lines": 95,
+      "num_statements": 96,
+      "covered_branches": 10,
+      "num_branches": 12
+    },
+    "src/graphyco/core/structural_reference.py": {
+      "covered_lines": 70,
+      "num_statements": 70,
+      "covered_branches": 34,
+      "num_branches": 34
+    },
+    "src/graphyco/observer/__init__.py": {
+      "covered_lines": 5,
+      "num_statements": 5,
+      "covered_branches": 0,
+      "num_branches": 0
+    },
+    "src/graphyco/observer/analysis_policy.py": {
+      "covered_lines": 225,
+      "num_statements": 242,
+      "covered_branches": 76,
+      "num_branches": 90
+    },
+    "src/graphyco/observer/grad_eval.py": {
+      "covered_lines": 238,
+      "num_statements": 247,
+      "covered_branches": 45,
+      "num_branches": 48
+    },
+    "src/graphyco/observer/grad_observer.py": {
+      "covered_lines": 245,
+      "num_statements": 249,
+      "covered_branches": 79,
+      "num_branches": 88
+    },
+    "src/graphyco/visualizer/__init__.py": {
+      "covered_lines": 20,
+      "num_statements": 25,
+      "covered_branches": 2,
+      "num_branches": 4
+    },
+    "src/graphyco/visualizer/__main__.py": {
+      "covered_lines": 41,
+      "num_statements": 41,
+      "covered_branches": 14,
+      "num_branches": 14
+    },
+    "src/graphyco/visualizer/canonical_models.py": {
+      "covered_lines": 63,
+      "num_statements": 64,
+      "covered_branches": 5,
+      "num_branches": 6
+    },
+    "src/graphyco/visualizer/diagnostics.py": {
+      "covered_lines": 165,
+      "num_statements": 167,
+      "covered_branches": 59,
+      "num_branches": 60
+    },
+    "src/graphyco/visualizer/gui.py": {
+      "covered_lines": 275,
+      "num_statements": 310,
+      "covered_branches": 72,
+      "num_branches": 88
+    },
+    "src/graphyco/visualizer/query.py": {
+      "covered_lines": 393,
+      "num_statements": 397,
+      "covered_branches": 165,
+      "num_branches": 178
+    },
+    "src/graphyco/visualizer/renderer.py": {
+      "covered_lines": 46,
+      "num_statements": 48,
+      "covered_branches": 11,
+      "num_branches": 12
+    }
+  },
+  "diagnostics_observation_isolation": "passed",
+  "qt_preview_regression": "passed",
+  "ruff": "failed: E701 in newly added test cleanup loop",
+  "examples": "not executed after lint failure",
+  "remediation": "split loop across two lines; move static quality gate before expensive tests",
+  "source": "verified completed Qt-enabled Linux CPU suite, overall job failed only at static quality step"
+}

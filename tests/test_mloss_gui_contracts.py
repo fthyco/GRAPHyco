@@ -162,7 +162,8 @@ def test_gui_cli_launches_existing_application(tmp_path,monkeypatch,capsys):
             assert windows[-1].query_engine.default_arch==expected
         assert "[Visualizer]" in capsys.readouterr().out
     finally:
-        for window in windows:window.close()
+        for window in windows:
+            window.close()
 
 def test_live_window_with_dummy_input():
     import torch

@@ -36,6 +36,8 @@ jobs:
           python -m pip check
           python -m pip freeze > evidence/dependencies.txt
           git rev-parse HEAD > evidence/sha.txt
+      - name: Static quality preflight
+        run: ruff check --select E4,E7,E9,F src tests examples
       - name: Full suite with actual Qt coverage
         run: |
           set -o pipefail
@@ -53,9 +55,8 @@ jobs:
               print(k,'lines',v['covered_lines'],v['num_statements'],'branches',v['covered_branches'],v['num_branches'])
           print('PACKAGE',json.dumps(out['package']))
           PY
-      - name: Verify examples and static quality
+      - name: Verify examples
         run: |
-          ruff check --select E4,E7,E9,F src tests examples
           root="$PWD"
           mkdir -p /tmp/graphyco-examples
           cd /tmp/graphyco-examples
