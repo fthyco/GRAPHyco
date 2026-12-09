@@ -7,7 +7,7 @@ SCALE: int = 10000
 NODE_ID_PATTERN = re.compile('^[a-zA-Z0-9_-]+$')
 
 def validate_node_id(node_id: str) -> None:
-    if not NODE_ID_PATTERN.match(node_id):
+    if not NODE_ID_PATTERN.fullmatch(node_id):
         raise ValueError(f'Invalid node ID {node_id!r}: must match [a-zA-Z0-9_-]+')
 _INT64_MIN = -2 ** 63
 _INT64_MAX = 2 ** 63 - 1

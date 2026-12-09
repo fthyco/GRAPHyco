@@ -1,0 +1,64 @@
+name: MLOSS Phase 1 identity remediation regression
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-phase1-remediation.yml'
+      - 'src/graphyco/core/primitives.py'
+      - 'src/graphyco/core/invariants.py'
+      - 'tests/test_mloss_contract_audit.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  BASELINE: 32f586fe557e4bfff82c572c46b62a4aa0652672
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  contract-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Record candidate and prepare evidence
+        run: |
+          mkdir -p /tmp/mloss-contracts
+          git diff "$BASELINE" HEAD -- src pyproject.toml > /tmp/mloss-contracts/source-diff.patch
+          git rev-parse HEAD > /tmp/mloss-contracts/experiment-sha.txt
+          echo "$BASELINE" > /tmp/mloss-contracts/baseline-sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[dev]' pytest-cov
+          python -m pip freeze > /tmp/mloss-contracts/dependencies.txt
+      - name: Full suite including repaired identity regression tests
+        run: |
+          set -o pipefail
+          python -m pytest -ra --cov=graphyco --cov-branch --cov-report=term-missing --cov-report=json:/tmp/mloss-contracts/coverage.json --junitxml=/tmp/mloss-contracts/junit.xml 2>&1 | tee /tmp/mloss-contracts/pytest.log
+      - name: Summarize core coverage
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          path=Path('/tmp/mloss-contracts/coverage.json')
+          d=json.loads(path.read_text())
+          files=[v['summary'] for k,v in d['files'].items() if any('/graphyco/'+x+'/' in '/'+k for x in ('core','bridge','observer'))]
+          assert files
+          report={}
+          for label,hit,total in [('line','covered_lines','num_statements'),('branch','covered_branches','num_branches')]:
+              a,b=sum(x[hit] for x in files),sum(x[total] for x in files)
+              report[label]={'covered':a,'total':b,'percent':100*a/b if b else None}
+          Path('/tmp/mloss-contracts/core-coverage.json').write_text(json.dumps(report,indent=2))
+          print(report)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p1-identity-remediation
+          path: /tmp/mloss-contracts
+          if-no-files-found: error

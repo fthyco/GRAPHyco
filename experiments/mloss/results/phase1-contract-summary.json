@@ -1,0 +1,23 @@
+{
+  "baseline_sha": "32f586fe557e4bfff82c572c46b62a4aa0652672",
+  "run_id": 48367791935,
+  "workflow_sha": "6f277afb9e2acfaab00bc63bab3c86ecc8e6cf01",
+  "passed": 160,
+  "skipped": 4,
+  "expected_failures": 2,
+  "unexpected_failures": 0,
+  "core_line": {
+    "covered": 1442,
+    "total": 1573
+  },
+  "core_branch": {
+    "covered": 442,
+    "total": 530
+  },
+  "package_combined_percent_rounded": 69,
+  "confirmed_gaps": [
+    "Terminal newline accepted by node ID regex",
+    "Dictionary key and node ID consistency not enforced"
+  ],
+  "scope": "Python 3.11 CPU, unchanged baseline source; strict expected failures are not passes"
+}

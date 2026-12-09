@@ -1,8 +1,7 @@
 """MLOSS audit: graph contract boundaries and symbolic identity.
 
-The two strict xfails register proposed invariant requirements not enforced by
-v0.2.0. They must be resolved or explicitly rejected before release, not counted
-as passed tests. Production code is deliberately unchanged in this audit.
+The two originally expected failures are now ordinary regression tests.
+The frozen baseline evidence is archived separately.
 """
 import pytest
 import torch
@@ -84,15 +83,19 @@ def test_capacity_and_copy_contract():
     serialized["provenance"]["nested"]["x"] = 3
     assert s.provenance["nested"]["x"] == 1
 
-@pytest.mark.xfail(strict=True, reason="baseline regex uses dollar anchor and accepts a terminal newline")
-def test_proposed_full_node_id_match():
+def test_full_node_id_match():
     with pytest.raises(ValueError):
         validate_node_id("valid\n")
+    s = GraphState(nodes={"valid\n": node("valid\n")})
+    with pytest.raises(InvariantViolationError, match="node_id_format"):
+        validate_invariants(s)
 
-@pytest.mark.xfail(strict=True, reason="baseline validates dictionary keys but not Node.id/key consistency")
-def test_proposed_node_identity_consistency():
+def test_node_identity_consistency():
     s = GraphState(nodes={"a":node("b"),"b":node("b")})
     with pytest.raises(InvariantViolationError):
+        validate_invariants(s)
+    s = GraphState(nodes={"a":node("c")})
+    with pytest.raises(InvariantViolationError, match="node_uniqueness"):
         validate_invariants(s)
 
 class Shared(nn.Module):

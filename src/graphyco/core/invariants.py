@@ -20,7 +20,7 @@ def validate_invariants(state: GraphState) -> None:
 
 def _check_node_id_format(state: GraphState) -> None:
     for nid in state.nodes:
-        if not NODE_ID_PATTERN.match(nid):
+        if not NODE_ID_PATTERN.fullmatch(nid):
             raise InvariantViolationError('node_id_format', f'Node ID {nid!r} contains invalid characters — must match [a-zA-Z0-9_-]+')
 
 def _check_edge_integrity(state: GraphState) -> None:
@@ -76,9 +76,12 @@ def _check_port_connectivity(state: GraphState) -> None:
 
 
 def _check_node_uniqueness(state: GraphState) -> None:
-    ids = list(state.nodes.keys())
+    ids = [node.id for node in state.nodes.values()]
     if len(ids) != len(set(ids)):
         raise InvariantViolationError('node_uniqueness', 'Duplicate node IDs detected')
+    for key, node in state.nodes.items():
+        if key != node.id:
+            raise InvariantViolationError('node_uniqueness', f'Graph key {key!r} disagrees with Node.id {node.id!r}')
 
 def _check_graph_liveness(state: GraphState) -> None:
     if not state.nodes:
