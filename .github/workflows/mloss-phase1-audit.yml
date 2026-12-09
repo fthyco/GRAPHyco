@@ -1,0 +1,84 @@
+name: MLOSS Phase 1 independent oracle and GUI audit
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-phase1-audit.yml'
+      - 'experiments/mloss/benchmarks/mathematical/networkx_oracle.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  BASELINE: 32f586fe557e4bfff82c572c46b62a4aa0652672
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  independent-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify unchanged reference source
+        run: git diff --exit-code "$BASELINE" HEAD -- src pyproject.toml
+      - name: Install and record environment
+        run: |
+          mkdir -p /tmp/mloss-oracle
+          git rev-parse HEAD > /tmp/mloss-oracle/experiment-sha.txt
+          echo "$BASELINE" > /tmp/mloss-oracle/baseline-sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . 'networkx==3.4.2'
+          python -m pip freeze > /tmp/mloss-oracle/dependencies.txt
+      - name: Compare exact metrics to NetworkX
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/mathematical/networkx_oracle.py /tmp/mloss-oracle/report.json 2>&1 | tee /tmp/mloss-oracle/oracle.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p1-independent-oracle
+          path: /tmp/mloss-oracle
+          if-no-files-found: error
+  optional-gui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QTWEBENGINE_CHROMIUM_FLAGS: '--disable-gpu'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install GUI dependencies
+        run: |
+          mkdir -p /tmp/mloss-gui
+          git rev-parse HEAD > /tmp/mloss-gui/sha.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libxcb-cursor0 libegl1 libgl1 libopengl0 libxkbcommon-x11-0
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[gui,dev]' pytest-cov
+          python -m pip freeze > /tmp/mloss-gui/dependencies.txt
+      - name: Real Qt WebEngine tests with coverage
+        run: |
+          set -o pipefail
+          xvfb-run -a python -m pytest -ra tests/test_qt_webengine_optional.py --cov=graphyco --cov-branch --cov-report=json:/tmp/mloss-gui/coverage.json --junitxml=/tmp/mloss-gui/junit.xml 2>&1 | tee /tmp/mloss-gui/pytest.log
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse('/tmp/mloss-gui/junit.xml').getroot()
+          suites = list(root.iter('testsuite'))
+          assert sum(int(s.get('tests','0'))-int(s.get('skipped','0')) for s in suites)>0, 'GUI tests all skipped'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p1-optional-gui
+          path: /tmp/mloss-gui
+          if-no-files-found: error
