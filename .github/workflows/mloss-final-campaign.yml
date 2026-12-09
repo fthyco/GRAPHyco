@@ -1,10 +1,5 @@
 name: MLOSS unified completion campaign
 on:
-  push:
-    branches: [mloss]
-    paths:
-      - '.github/workflows/mloss-final-campaign.yml'
-      - 'experiments/mloss/final/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,6 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: 5b09e3637ece0b3f422054f0df193eab52778463
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -50,6 +46,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: 5b09e3637ece0b3f422054f0df193eab52778463
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -95,6 +92,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: 5b09e3637ece0b3f422054f0df193eab52778463
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -127,6 +125,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: 5b09e3637ece0b3f422054f0df193eab52778463
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

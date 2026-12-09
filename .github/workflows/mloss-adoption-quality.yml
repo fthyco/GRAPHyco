@@ -6,6 +6,7 @@ on:
       - '.github/workflows/mloss-adoption-quality.yml'
       - 'tests/test_mloss_query_workflows.py'
       - 'tests/test_mloss_gui_contracts.py'
+      - 'tests/test_mloss_diagnostics_contracts.py'
       - 'examples/**'
   workflow_dispatch:
 permissions:
