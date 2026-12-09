@@ -1,0 +1,46 @@
+name: MLOSS Phase 3B matched integration comparison
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-phase3-composite.yml'
+      - 'experiments/mloss/benchmarks/comparisons/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CANDIDATE: 6027847d202f4c9429f6ddaecc933f02ecb61cc4
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  native-composite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify source and install comparison tools
+        run: |
+          mkdir -p /tmp/mloss-composite
+          git diff --exit-code "$CANDIDATE" HEAD -- src pyproject.toml
+          git rev-parse HEAD > /tmp/mloss-composite/experiment-sha.txt
+          echo "$CANDIDATE" > /tmp/mloss-composite/candidate-sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . 'networkx==3.4.2'
+          python -m pip freeze > /tmp/mloss-composite/dependencies.txt
+          lscpu > /tmp/mloss-composite/runner.txt
+      - name: Matched task evaluation
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/comparisons/native_composite.py /tmp/mloss-composite/report.json 2>&1 | tee /tmp/mloss-composite/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p3b-composite-comparison
+          path: /tmp/mloss-composite
+          if-no-files-found: error

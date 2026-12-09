@@ -1,0 +1,50 @@
+{
+  "run_id": 48370933597,
+  "workflow_sha": "6027847d202f4c9429f6ddaecc933f02ecb61cc4",
+  "source": "decoded job log; full per-case report retained in Actions artifact 16317915971",
+  "cases": 20,
+  "failures": [],
+  "aggregate": {
+    "betweenness": {
+      "defined_rho": 20,
+      "median_rho": 0.21081851067789195,
+      "median_regret": 0.23637180030345917,
+      "median_top_delta": 0.17475143977208063
+    },
+    "reachability": {
+      "defined_rho": 20,
+      "median_rho": 0,
+      "median_regret": 0.23637180030345917,
+      "median_top_delta": 0.17475143977208063
+    },
+    "degree": {
+      "defined_rho": 20,
+      "median_rho": 0,
+      "median_regret": 0.23637180030345917,
+      "median_top_delta": 0.17475143977208063
+    },
+    "gradient_rms": {
+      "defined_rho": 20,
+      "median_rho": 0.7999999999999999,
+      "median_regret": 0,
+      "median_top_delta": 0.5278351856395602
+    },
+    "magnitude_product": {
+      "defined_rho": 20,
+      "median_rho": 0.7999999999999999,
+      "median_regret": 0,
+      "median_top_delta": 0.5278351856395602
+    },
+    "random": {
+      "defined_rho": 0,
+      "median_rho": null,
+      "median_regret": 0.30370056768879294,
+      "median_top_delta": 0.21750932250870392
+    }
+  },
+  "limitations": [
+    "Exploratory synthetic study; shared seeds across layouts/tasks",
+    "Top-1 median regret zero does not imply zero regret in every case",
+    "Structural scores weaker than functional scores in this setup; no universal ranking claim"
+  ]
+}
