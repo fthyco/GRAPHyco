@@ -1,0 +1,47 @@
+name: MLOSS Phase 2B real architecture structural profiles
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-phase2-architectures.yml'
+      - 'experiments/mloss/benchmarks/graph_fidelity/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CANDIDATE: 8452e4905e375258c634673244aa426bcf0fd3fd
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  real-architectures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify source and install matched CPU distributions
+        run: |
+          mkdir -p /tmp/mloss-architecture
+          git diff --exit-code "$CANDIDATE" HEAD -- src pyproject.toml
+          git rev-parse HEAD > /tmp/mloss-architecture/experiment-sha.txt
+          echo "$CANDIDATE" > /tmp/mloss-architecture/candidate-sha.txt
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . 'networkx==3.4.2'
+          python -m pip check
+          python -m pip freeze > /tmp/mloss-architecture/dependencies.txt
+          lscpu > /tmp/mloss-architecture/runner.txt
+      - name: Execute preregistered architecture study
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/graph_fidelity/architecture_profiles.py /tmp/mloss-architecture/report.json 2>&1 | tee /tmp/mloss-architecture/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2b-architecture-profiles
+          path: /tmp/mloss-architecture
+          if-no-files-found: error

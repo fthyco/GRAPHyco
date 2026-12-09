@@ -1,0 +1,18 @@
+{
+  "run_id": 48369904927,
+  "workflow_sha": "8452e4905e375258c634673244aa426bcf0fd3fd",
+  "candidate_source_sha": "56460db483d519db11565f1f943e6e6d8dc38f3a",
+  "source": "verified workflow conclusion and decoded log; numeric motif contrasts are registered deterministic assertions that passed, not extracted raw per-node results",
+  "motifs": 5,
+  "confirmation_motifs": 3,
+  "random_controls": 45,
+  "failures": 0,
+  "registered_motif_expectations": {
+    "redundant_middle_betweenness": 0.5,
+    "crossed_middle_betweenness": 1,
+    "redundant_middle_ablation": 0,
+    "crossed_middle_ablation": "1/(12*r-2)",
+    "legacy_metrics_equal": true
+  },
+  "scope": "Controlled graph-only contrasts, label permutation and edge edits, NetworkX oracle; deterministic construction checks, not independent statistical samples or neural interventions. Raw report remains in Actions artifact."
+}
