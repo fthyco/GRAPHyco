@@ -1,0 +1,14 @@
+{
+  "run_id": 48374923401,
+  "workflow_sha": "375ab4bc61708479a5e7048a5961a15cd8a9f636",
+  "job_id": 148556924224,
+  "import_passed": true,
+  "cases_completed": 0,
+  "cases_failed": 5,
+  "reason": "Adapter called removed torchlens.log_forward_pass; all five cases stopped before measurement",
+  "remediation": "Use tl.trace(..., save='all') and .out per 2.x documented API; preflight module-address access with a tiny model.",
+  "references": [
+    "https://pypi.org/project/torchlens/2.20.0/",
+    "https://johnmarktaylor91.github.io/torchlens/migration/v2.0_api_changes/"
+  ]
+}

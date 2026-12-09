@@ -32,7 +32,15 @@ jobs:
           python -m pip install -e . 'torchlens==2.20.0' Pillow
           python -m pip check
           python -m pip freeze > /tmp/mloss-torchlens/dependencies.txt
-          python -c 'import PIL, torchlens; print("Comparator import succeeded")'
+          python - <<'PY'
+          import PIL, torchlens as tl, torch
+          from torch import nn
+          model=nn.Sequential(nn.Linear(2,2)).eval()
+          x=torch.ones(1,2)
+          trace=tl.trace(model,x,save="all")
+          torch.testing.assert_close(trace["0"].out, model(x))
+          print("Comparator API and module output smoke passed")
+          PY
       - name: Compare matched activation observations
         run: |
           set -o pipefail

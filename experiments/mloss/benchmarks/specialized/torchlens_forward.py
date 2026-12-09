@@ -41,12 +41,12 @@ def measure(model,x,dynamic=False):
     finally:
         for h in handles:
             h.remove()
-    history=tl.log_forward_pass(model,x.clone(),layers_to_save="all")
+    history=tl.trace(model,x.clone(),save="all")
     obs=monitor_model(model,x.clone(),mode="module")
     rows={}
     for name in sorted(reference):
         layer=history[name]
-        activation=layer.activation
+        activation=layer.out
         assert isinstance(activation,torch.Tensor),(name,type(activation))
         g=obs.node_records[name].activation
         assert g is not None,name
@@ -60,7 +60,7 @@ def measure(model,x,dynamic=False):
         assert record is None or record.activation is None
         try:
             layer=history[name]
-            captured=isinstance(layer.activation,torch.Tensor)
+            captured=isinstance(layer.out,torch.Tensor)
         except (KeyError,IndexError,ValueError):
             captured=False
         inactive[name]={"graphyco_activation_missing":True,"torchlens_activation_present":captured}
