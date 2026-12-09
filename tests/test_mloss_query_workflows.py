@@ -232,3 +232,32 @@ def test_legacy_ablation_on_cycle_and_diamond():
     assert result=={"a":0.,"b":.25,"c":.25,"d":.25}
     cyclic=GraphState(nodes={k:v for k,v in nodes.items() if k!="d"},edges=[Edge("a","b"),Edge("b","c"),Edge("c","a")])
     assert compute_ablation_map(cyclic)==pytest.approx({"a":0.,"b":2/3,"c":1/3})
+
+
+def test_canonical_explicit_input_and_invalid_name():
+    data=extract_benchmark_json("Sequential MLP",inputs=torch.ones(2,64),steps=1)
+    assert list(data["architectures"])==["Sequential MLP"]
+    with pytest.raises(TypeError,match="Cannot extract"):
+        extract_benchmark_json("unregistered architecture")
+
+
+def test_default_input_and_invalid_model_dimensions():
+    from graphyco.visualizer.canonical_models import MLP
+    data=extract_benchmark_json(nn.Linear(64,2),steps=1)
+    assert len(data["step_trajectories"]["Linear"])==1
+    for depth,width in ((0,64),(4,0)):
+        with pytest.raises(ValueError,match="must be positive"):
+            MLP(depth=depth,width=width)
+
+
+def test_in_memory_monitor_query_with_no_export():
+    model=nn.Linear(2,2)
+    monitor=LiveTrainingMonitor(model,mode="module")
+    try:
+        with monitor.observe(0):
+            model(torch.ones(2,2)).sum().backward()
+        report=extract_benchmark_json(monitor,arch_name="Live")
+        assert list(report["architectures"])==["Live"]
+        assert QueryEngine(report).get_summary()["name"]=="Live"
+    finally:
+        monitor.close()

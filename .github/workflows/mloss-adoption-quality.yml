@@ -9,6 +9,8 @@ on:
       - 'tests/test_mloss_diagnostics_contracts.py'
       - 'tests/test_analysis_policies.py'
       - 'examples/**'
+      - 'src/**'
+      - 'pyproject.toml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -55,6 +57,15 @@ jobs:
           for k,v in out['files'].items():
               print(k,'lines',v['covered_lines'],v['num_statements'],'branches',v['covered_branches'],v['num_branches'])
           print('PACKAGE',json.dumps(out['package']))
+          PY
+      - name: Candidate coverage targets
+        run: |
+          python - <<'PY'
+          import json
+          d=json.load(open('evidence/coverage.json'))['totals']
+          for label,hit,total in [('line','covered_lines','num_statements'),('branch','covered_branches','num_branches')]:
+              print(label,d[hit],d[total],100*d[hit]/d[total])
+              assert d[hit]/d[total]>=.95, label
           PY
       - name: Verify examples
         run: |

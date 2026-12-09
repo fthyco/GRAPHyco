@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0rc1 — unreleased candidate
+
+- Added optional CPU NumPy statistics backend with default behavior preserved.
+- Corrected node identity validation (full-match IDs and dictionary key consistency).
+- Corrected legacy metric descriptions in the desktop interface and retained Qt ownership for live-only pages.
+- Isolated live diagnostic observations from preview passes, delayed backwards and failed steps; overlapping observation contexts are rejected. Only operations inside `observe_step` contribute to current health and bottleneck. Historical per-layer values remain last-observed values.
+- Added runnable examples, contribution and citation guidance, and extended independent metric, software and compatibility evidence.
+- CPU plus Qt suite at the pre-release-preparation head: 262 passed, three CUDA skips; whole package 98.08% line and 94.60% branch coverage. Candidate verification is pending. No GPU certification or independent adoption is claimed.
+
 ## 0.2.0 — 2026-11-19
 
 Major audit and compatibility release. CPU-tested changes from audit stages 1–10.
