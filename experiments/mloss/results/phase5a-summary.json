@@ -1,0 +1,139 @@
+{
+  "run_id": 48376378061,
+  "workflow_sha": "db9689cae0d48dc15ef4f5b2512123c4d541cb2e",
+  "torch": "2.15.0+cpu",
+  "torchlens": "2.20.0",
+  "cases": {
+    "mlp": {
+      "active": {
+        "0": {
+          "native": 0.4534613335489355,
+          "torchlens": 0.4534613335489355,
+          "graphyco": 0.4534613335489355
+        },
+        "1": {
+          "native": 0.37827127844308295,
+          "torchlens": 0.37827127844308295,
+          "graphyco": 0.37827127844308295
+        },
+        "2": {
+          "native": 0.27580618220764325,
+          "torchlens": 0.27580618220764325,
+          "graphyco": 0.27580618220764325
+        }
+      },
+      "inactive": {},
+      "fallback": null
+    },
+    "residual": {
+      "active": {
+        "a": {
+          "native": 0.48415143176285136,
+          "torchlens": 0.48415143176285136,
+          "graphyco": 0.48415143176285125
+        },
+        "b": {
+          "native": 0.41002980955663754,
+          "torchlens": 0.41002980955663754,
+          "graphyco": 0.41002980955663754
+        },
+        "c": {
+          "native": 0.2451072068124089,
+          "torchlens": 0.2451072068124089,
+          "graphyco": 0.24510720681240886
+        }
+      },
+      "inactive": {},
+      "fallback": null
+    },
+    "branch_cnn": {
+      "active": {
+        "a": {
+          "native": 0.495399710507011,
+          "torchlens": 0.495399710507011,
+          "graphyco": 0.49539971050701087
+        },
+        "b": {
+          "native": 0.6638566990145006,
+          "torchlens": 0.6638566990145006,
+          "graphyco": 0.6638566990145003
+        },
+        "c": {
+          "native": 0.698693782413562,
+          "torchlens": 0.698693782413562,
+          "graphyco": 0.6986937824135618
+        },
+        "d": {
+          "native": 0.7159832347384929,
+          "torchlens": 0.7159832347384929,
+          "graphyco": 0.7159832347384929
+        }
+      },
+      "inactive": {},
+      "fallback": null
+    },
+    "dynamic_positive": {
+      "active": {
+        "positive": {
+          "native": 0.8681708773856981,
+          "torchlens": 0.8681708773856981,
+          "graphyco": 0.8681708773856981
+        }
+      },
+      "inactive": {
+        "negative": {
+          "graphyco_activation_missing": true,
+          "torchlens_activation_present": false
+        }
+      },
+      "fallback": {
+        "strict_error": "TraceError",
+        "fallback": {
+          "graph_kind": "module_hierarchy",
+          "edge_semantics": "containment_only",
+          "source": "named_modules",
+          "execution_verified": false,
+          "dataflow_verified": false,
+          "trace_status": "failed",
+          "fallback_from": "fx_symbolic_trace",
+          "fallback_reason_type": "TraceError",
+          "fallback_reason": "symbolically traced variables cannot be used as inputs to control flow"
+        }
+      }
+    },
+    "dynamic_negative": {
+      "active": {
+        "negative": {
+          "native": 0.8723699162690983,
+          "torchlens": 0.8723699162690983,
+          "graphyco": 0.8723699162690981
+        }
+      },
+      "inactive": {
+        "positive": {
+          "graphyco_activation_missing": true,
+          "torchlens_activation_present": false
+        }
+      },
+      "fallback": {
+        "strict_error": "TraceError",
+        "fallback": {
+          "graph_kind": "module_hierarchy",
+          "edge_semantics": "containment_only",
+          "source": "named_modules",
+          "execution_verified": false,
+          "dataflow_verified": false,
+          "trace_status": "failed",
+          "fallback_from": "fx_symbolic_trace",
+          "fallback_reason_type": "TraceError",
+          "fallback_reason": "symbolically traced variables cannot be used as inputs to control flow"
+        }
+      }
+    }
+  },
+  "failures": [],
+  "matched_sites": 12,
+  "max_graphyco_native_abs_error": 3.3306690738754696e-16,
+  "max_torchlens_native_abs_error": 0,
+  "scope": "Forward activation RMS at unique leaf module boundaries, CPU; no gradient or speed ranking; successful fourth attempt after environment/API fixes."
+}
