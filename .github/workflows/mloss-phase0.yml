@@ -1,0 +1,215 @@
+name: MLOSS Phase 0 frozen baseline
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-phase0.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  BASELINE: 32f586fe557e4bfff82c572c46b62a4aa0652672
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE }}
+      - name: Record immutable source inventory
+        run: |
+          set -eu
+          mkdir -p /tmp/mloss-inventory
+          test "$(git rev-parse HEAD)" = "$BASELINE"
+          git rev-parse HEAD > /tmp/mloss-inventory/sha.txt
+          git ls-files > /tmp/mloss-inventory/tracked-files.txt
+          cp pyproject.toml LICENSE README.md CHANGELOG.md /tmp/mloss-inventory/
+          cp -r docs /tmp/mloss-inventory/
+          uname -a > /tmp/mloss-inventory/runner.txt
+          lscpu >> /tmp/mloss-inventory/runner.txt
+          python - <<'PY' > /tmp/mloss-inventory/api-inventory.json
+          import ast, json
+          from pathlib import Path
+          result = {}
+          for p in sorted(Path("src/graphyco").rglob("*.py")):
+              tree = ast.parse(p.read_text(encoding="utf-8"))
+              result[str(p)] = [
+                  {"name": n.name, "kind": type(n).__name__, "line": n.lineno}
+                  for n in tree.body
+                  if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                  and not n.name.startswith("_")
+              ]
+          print(json.dumps(result, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p0-inventory
+          path: /tmp/mloss-inventory
+          if-no-files-found: error
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.10', '3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Record environment and install CPU package
+        run: |
+          mkdir -p /tmp/mloss-tests
+          test "$(git rev-parse HEAD)" = "$BASELINE"
+          git rev-parse HEAD > /tmp/mloss-tests/sha.txt
+          uname -a > /tmp/mloss-tests/runner.txt
+          lscpu >> /tmp/mloss-tests/runner.txt
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[dev]' 'pytest-cov'
+          python -m pip freeze > /tmp/mloss-tests/dependencies.txt
+          python -c 'import torch,platform; print(platform.python_version(),torch.__version__,torch.cuda.is_available())' > /tmp/mloss-tests/runtime.txt
+          python -m pip check
+      - name: Baseline regression and branch coverage
+        run: |
+          set -o pipefail
+          python -m pytest -ra --cov=graphyco --cov-branch --cov-report=term-missing --cov-report=json:/tmp/mloss-tests/coverage.json --cov-report=xml:/tmp/mloss-tests/coverage.xml --junitxml=/tmp/mloss-tests/junit.xml 2>&1 | tee /tmp/mloss-tests/pytest.log
+      - name: Summarize core coverage
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          path = Path('/tmp/mloss-tests/coverage.json')
+          if not path.exists():
+              print('Coverage not produced; inspect test status.')
+              raise SystemExit(1)
+          d = json.loads(path.read_text())
+          files = [v['summary'] for k,v in d['files'].items() if any('/graphyco/'+x+'/' in '/'+k.replace('\\','/') for x in ('core','bridge','observer'))]
+          if not files:
+              raise SystemExit('No core files found')
+          out = {'scope': 'core, bridge, observer', 'files': len(files)}
+          for label, hit, total in [('line','covered_lines','num_statements'),('branch','covered_branches','num_branches')]:
+              a,b = sum(x[hit] for x in files),sum(x[total] for x in files)
+              out[label] = {'covered':a,'total':b,'percent':100*a/b if b else None}
+          Path('/tmp/mloss-tests/core-coverage.json').write_text(json.dumps(out,indent=2))
+          print(out)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p0-tests-python-${{ matrix.python }}
+          path: /tmp/mloss-tests
+          if-no-files-found: error
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build baseline wheel and sdist
+        run: |
+          mkdir -p /tmp/mloss-package
+          test "$(git rev-parse HEAD)" = "$BASELINE"
+          git rev-parse HEAD > /tmp/mloss-package/sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install '.[dev]'
+          python -m pip freeze > /tmp/mloss-package/dependencies.txt
+          python -m build --outdir /tmp/mloss-package/dist
+          sha256sum /tmp/mloss-package/dist/* > /tmp/mloss-package/checksums.txt
+      - name: Separate artifact install smoke tests
+        run: |
+          set -eo pipefail
+          for artifact in /tmp/mloss-package/dist/*.whl /tmp/mloss-package/dist/*.tar.gz; do
+            venv="/tmp/mloss-$(basename "$artifact")"
+            python -m venv --system-site-packages "$venv"
+            "$venv/bin/python" -m pip install --no-deps --force-reinstall "$artifact"
+            (cd /tmp; "$venv/bin/python" -m pip check; "$venv/bin/python" -c 'import graphyco; from graphyco.bridge.torch_bridge import trace_to_graph; from graphyco.core.primitives import GraphState; from torch import nn; assert isinstance(trace_to_graph(nn.Sequential(nn.Linear(2,2))), GraphState); print(graphyco.__file__); assert graphyco.__file__.startswith(__import__("sys").prefix)') | tee -a /tmp/mloss-package/smoke.log
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p0-package
+          path: /tmp/mloss-package
+          if-no-files-found: error
+  performance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare benchmark environment
+        run: |
+          mkdir -p /tmp/mloss-perf
+          test "$(git rev-parse HEAD)" = "$BASELINE"
+          git rev-parse HEAD > /tmp/mloss-perf/sha.txt
+          lscpu > /tmp/mloss-perf/runner.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[dev]'
+          python -m pip freeze > /tmp/mloss-perf/dependencies.txt
+      - name: Monitoring overhead matrix
+        run: |
+          set -o pipefail
+          python benchmarks/perf_matrix.py --widths 16 64 256 --repetitions 2 --steps 45 --warmup 8 --output /tmp/mloss-perf/perf-matrix.json 2>&1 | tee /tmp/mloss-perf/perf-matrix.log
+      - name: Model-family timing
+        if: '!cancelled()'
+        run: |
+          set -o pipefail
+          python benchmarks/model_families.py --steps 12 --warmup 4 --output /tmp/mloss-perf/model-families.json 2>&1 | tee /tmp/mloss-perf/model-families.log
+      - name: Graph scaling
+        if: '!cancelled()'
+        run: |
+          set -o pipefail
+          python benchmarks/graph_scaling.py --output /tmp/mloss-perf/graph-scaling.json 2>&1 | tee /tmp/mloss-perf/graph-scaling.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p0-performance
+          path: /tmp/mloss-perf
+          if-no-files-found: error
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare audit
+        run: |
+          mkdir -p /tmp/mloss-quality
+          test "$(git rev-parse HEAD)" = "$BASELINE"
+          git rev-parse HEAD > /tmp/mloss-quality/sha.txt
+          python -m pip install 'ruff==0.14.6' 'bandit==1.9.2'
+          python -m pip freeze > /tmp/mloss-quality/dependencies.txt
+      - name: Syntax and correctness
+        run: |
+          python -m compileall -q src tests benchmarks
+          ruff check --select E4,E7,E9,F --output-format json src tests benchmarks > /tmp/mloss-quality/ruff.json
+      - name: Security audit
+        if: '!cancelled()'
+        run: bandit -r src/graphyco -ll -ii -f json -o /tmp/mloss-quality/bandit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p0-quality
+          path: /tmp/mloss-quality
+          if-no-files-found: error
