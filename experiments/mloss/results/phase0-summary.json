@@ -1,0 +1,92 @@
+{
+  "baseline_sha": "32f586fe557e4bfff82c572c46b62a4aa0652672",
+  "run_id": 48361801988,
+  "workflow_sha": "57a8a8f69ebfa1f2dcf9da598874a818075e3fc7",
+  "source": "Verified GitHub Actions job conclusions and decoded logs; raw artifacts retained on run",
+  "jobs": {
+    "passed": 9,
+    "failed": 0
+  },
+  "python_versions": [
+    "3.9",
+    "3.10",
+    "3.11",
+    "3.12",
+    "3.13"
+  ],
+  "per_version": {
+    "passed": 143,
+    "failed": 0,
+    "skipped": 4,
+    "core_line": {
+      "covered": 1422,
+      "total": 1573
+    },
+    "core_branch": {
+      "covered": 425,
+      "total": 530
+    },
+    "package_line": {
+      "covered": 1869,
+      "total": 2632
+    },
+    "package_combined_percent_rounded": 68
+  },
+  "skips": {
+    "qt_optional": 1,
+    "cuda": 3
+  },
+  "family_benchmarks": {
+    "torch": "2.15.0+cpu",
+    "steps": 12,
+    "warmup": 4,
+    "mlp": {
+      "plain_ms": 0.1240805,
+      "trace_ms": 1.97973433,
+      "module_ms": 1.4370745
+    },
+    "residual_cnn": {
+      "plain_ms": 1.32008342,
+      "trace_ms": 7.76515258,
+      "module_ms": 4.73208308
+    },
+    "attention": {
+      "plain_ms": 0.43465058,
+      "trace_ms": 2.73527317,
+      "module_ms": 1.68557008
+    }
+  },
+  "matrix": {
+    "widths": [
+      16,
+      64,
+      256
+    ],
+    "trace_overhead": [
+      18.97,
+      16.93,
+      18.19
+    ],
+    "module_overhead": [
+      13.14,
+      11.93,
+      9.8
+    ],
+    "trace_sampled_overhead": [
+      6.07,
+      5.51,
+      5.82
+    ],
+    "module_sampled_overhead": [
+      4.71,
+      4.3,
+      3.72
+    ]
+  },
+  "limitations": [
+    "No physical GPU or optional GUI execution in this campaign",
+    "Performance measurements on this CPU runner and small models only",
+    "Passing catastrophic performance guard does not imply low overhead",
+    "Raw artifacts not copied into repository; summary derived from logs"
+  ]
+}
