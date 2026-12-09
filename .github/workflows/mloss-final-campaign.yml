@@ -1,0 +1,221 @@
+name: MLOSS unified completion campaign
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-final-campaign.yml'
+      - 'experiments/mloss/final/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  CANDIDATE: d0ea1a939f85478aede142560b7e40d4834b05d2
+jobs:
+  trained-use-cases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          mkdir -p evidence/trained
+          git diff --exit-code "$CANDIDATE" HEAD -- src pyproject.toml
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . 'scikit-learn==1.6.1'
+          python -m pip freeze > evidence/trained/dependencies.txt
+      - run: |
+          set -o pipefail
+          python experiments/mloss/final/trained_digits.py evidence/trained/results.json 2>&1 | tee evidence/trained/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-trained
+          path: evidence/trained
+          if-no-files-found: error
+  specialized:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [torchlens, comgra, ddp]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install isolated comparator
+        env:
+          TOOL: ${{ matrix.tool }}
+        run: |
+          mkdir -p evidence/specialized
+          git diff --exit-code "$CANDIDATE" HEAD -- src pyproject.toml
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e .
+          case "$TOOL" in
+            torchlens) python -m pip install 'torchlens==2.20.0' Pillow networkx ;;
+            comgra) python -m pip install 'git+https://github.com/FlorianDietz/comgra.git@a85c9881482643e22578c92dbe7849220c83fdea' ;;
+            ddp) python -m pip install 'git+https://github.com/pnnl/DeepDataProfiler.git@b08be1ead28e44befa5aaf71c6ea167a80d09c0a' ;;
+          esac
+          python -m pip freeze > evidence/specialized/dependencies.txt
+          python -m pip check
+      - name: Run capability comparison
+        env:
+          TOOL: ${{ matrix.tool }}
+        run: |
+          set -o pipefail
+          if [ "$TOOL" = torchlens ]; then
+            python experiments/mloss/benchmarks/specialized/torchlens_forward.py evidence/specialized/report.json 2>&1 | tee evidence/specialized/run.log
+          else
+            python experiments/mloss/final/specialized.py "$TOOL" evidence/specialized/report.json 2>&1 | tee evidence/specialized/run.log
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-specialized-${{ matrix.tool }}
+          path: evidence/specialized
+          if-no-files-found: warn
+  scalability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [graph, resnet50, transformer8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          mkdir -p evidence/scaling
+          git diff --exit-code "$CANDIDATE" HEAD -- src pyproject.toml
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e .
+          python -m pip freeze > evidence/scaling/dependencies.txt
+          lscpu > evidence/scaling/runner.txt
+      - env:
+          CASE: ${{ matrix.case }}
+        run: |
+          set -o pipefail
+          case "$CASE" in
+            graph) python benchmarks/graph_scaling.py --sizes 32 128 512 2048 --repetitions 5 --output evidence/scaling/report.json ;;
+            resnet50) python benchmarks/large_model_stress.py --family resnet50 --steps 32 --output evidence/scaling/report.json ;;
+            transformer8) python benchmarks/large_model_stress.py --family transformer8 --steps 64 --output evidence/scaling/report.json ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-scaling-${{ matrix.case }}
+          path: evidence/scaling
+          if-no-files-found: warn
+  release-readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          mkdir -p evidence/release
+          git diff --exit-code "$CANDIDATE" HEAD -- src pyproject.toml
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[dev]' pytest-cov twine ruff==0.14.6 bandit==1.9.2
+          python -m pip check
+          python -m pip freeze > evidence/release/dependencies.txt
+      - name: Regression, coverage and static audit
+        run: |
+          set -o pipefail
+          python -m compileall -q src tests experiments/mloss/final
+          python -m pytest -ra --cov=graphyco --cov-branch --cov-report=json:evidence/release/coverage.json 2>&1 | tee evidence/release/tests.log
+          ruff check --select E4,E7,E9,F src tests benchmarks
+          bandit -r src/graphyco -ll -ii -f json -o evidence/release/bandit.json
+      - name: Build and check package
+        run: |
+          python -m build
+          python -m twine check dist/*
+          sha256sum dist/* > evidence/release/distribution-sha256.txt
+          cp dist/* evidence/release/
+      - name: Exercise installed distributions and quickstart
+        run: |
+          for kind in wheel sdist; do
+            python -m venv --system-site-packages "/tmp/mloss-$kind"
+            if [ "$kind" = wheel ]; then package=$(realpath dist/*.whl); else package=$(realpath dist/*.tar.gz); fi
+            "/tmp/mloss-$kind/bin/python" -m pip install --no-deps --force-reinstall "$package"
+            cp experiments/mloss/final/quickstart.py "/tmp/mloss-quickstart.py"
+            (cd /tmp && "/tmp/mloss-$kind/bin/python" -c 'import graphyco; assert "site-packages" in graphyco.__file__, graphyco.__file__' && "/tmp/mloss-$kind/bin/python" /tmp/mloss-quickstart.py && "/tmp/mloss-$kind/bin/graphyco" --model resnet --steps 1 --query summary > "/tmp/mloss-$kind-cli.json")
+            python -m json.tool "/tmp/mloss-$kind-cli.json" >/dev/null
+            cp "/tmp/mloss-$kind-cli.json" evidence/release/
+          done
+      - name: Documentation relative links
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          docs=[Path(x) for x in ('README.md','usage/README.md','docs/MLOSS_QUICKSTART.md','experiments/mloss/final/RELATED_TOOLS.md','experiments/mloss/final/PAPER_OUTLINE.md')]
+          errors=[]
+          for doc in docs:
+              for link in re.findall(r'\]\(([^)]+)\)',doc.read_text()):
+                  if '://' in link or link.startswith('#'): continue
+                  target=link.split('#')[0]
+                  if target and not (doc.parent/target).exists(): errors.append((str(doc),target))
+          assert not errors, errors
+          print('Selected documentation links passed')
+          PY
+          cp docs/MLOSS_QUICKSTART.md evidence/release/
+          cp experiments/mloss/final/{RELATED_TOOLS,PAPER_OUTLINE,PROTOCOL}.md evidence/release/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-release-readiness
+          path: evidence/release
+          if-no-files-found: warn
+  evidence:
+    if: always()
+    needs: [trained-use-cases, specialized, scalability, release-readiness]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: final-*
+          path: evidence
+      - name: Assemble manifest without hiding failure
+        env:
+          TRAINED: ${{ needs.trained-use-cases.result }}
+          SPECIALIZED: ${{ needs.specialized.result }}
+          SCALABILITY: ${{ needs.scalability.result }}
+          RELEASE: ${{ needs.release-readiness.result }}
+        run: |
+          mkdir -p evidence
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          root=Path('evidence')
+          jobs={k.lower():os.environ[k] for k in ('TRAINED','SPECIALIZED','SCALABILITY','RELEASE')}
+          expected=['final-trained','final-specialized-torchlens','final-specialized-comgra','final-specialized-ddp','final-scaling-graph','final-scaling-resnet50','final-scaling-transformer8','final-release-readiness']
+          data={'run_id':os.environ['GITHUB_RUN_ID'],'head':os.environ['GITHUB_SHA'],'candidate':os.environ['CANDIDATE'],'jobs':jobs,'missing_artifacts':[x for x in expected if not (root/x).is_dir()],'files':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob('*')) if p.is_file()},'external_adoption':'OPEN - genuine human feedback required','physical_cuda':'UNVERIFIED','publication':'NOT PUBLISHED','paper':'outline only; verify final evidence before submission'}
+          (root/'manifest.json').write_text(json.dumps(data,indent=2)+'\n')
+          print(json.dumps({k:v for k,v in data.items() if k!='files'},indent=2))
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write('# MLOSS candidate evidence\n\n'+ '\n'.join('- '+k+': '+v for k,v in jobs.items())+'\n\nExternal adoption and physical CUDA remain unverified. No publication performed.\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unified-mloss-evidence
+          path: evidence
+          if-no-files-found: error

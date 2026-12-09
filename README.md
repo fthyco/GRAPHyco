@@ -6,6 +6,7 @@ FX mode extracts symbolic dependencies. Module fallback describes containment, n
 
 ## Repository
 
+- [MLOSS candidate quickstart and evaluation](docs/MLOSS_QUICKSTART.md) — candidate workflow and independent evaluation instructions
 - [Usage](usage/README.md) — installation, monitoring, analysis, export and CLI
 - [Technical documentation](docs/DOCUMENTATION.md) — architecture, API and metrics
 - [Verification](verification/README.md) — tested behavior, performance and limits
