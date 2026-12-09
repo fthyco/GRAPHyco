@@ -1,0 +1,30 @@
+{
+  "run_id": 48364327103,
+  "workflow_sha": "1030d1a3337820375728601ec8c876692f3f967b",
+  "baseline_sha": "32f586fe557e4bfff82c572c46b62a4aa0652672",
+  "source": "verified decoded logs and successful job conclusions",
+  "networkx": "3.4.2",
+  "case_counts": {
+    "exhaustive": 4166,
+    "random_directed": 80,
+    "random_dag": 80,
+    "duplicate_self_loop": 80
+  },
+  "total": 4406,
+  "failures": 0,
+  "max_abs_error": {
+    "unnormalized_betweenness": 5.684341886080802e-14,
+    "normalized_betweenness": 8.326672684688674e-17,
+    "reachability_ablation": 0
+  },
+  "gui": {
+    "passed": 3,
+    "failed": 0,
+    "skipped": 0
+  },
+  "limitations": [
+    "Exact directed simple-graph projection only; legacy metrics and functional utility not certified",
+    "GUI coverage JSON remains in run artifact; coverage percentage not extracted",
+    "No GPU evidence"
+  ]
+}
