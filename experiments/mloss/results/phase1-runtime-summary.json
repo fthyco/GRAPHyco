@@ -1,0 +1,20 @@
+{
+  "run_id": 48369124970,
+  "workflow_sha": "56460db483d519db11565f1f943e6e6d8dc38f3a",
+  "passed": 180,
+  "failed": 0,
+  "skipped": 4,
+  "core_line": {
+    "covered": 1517,
+    "total": 1576
+  },
+  "core_branch": {
+    "covered": 488,
+    "total": 534
+  },
+  "package_combined_percent_rounded": 73,
+  "gradient_bridge_combined_percent": 98,
+  "gradient_observer_combined_percent": 96,
+  "core_targets_met": true,
+  "scope": "Python 3.11 CPU; optional GUI and physical CUDA not part of coverage; full compatibility matrix pending"
+}
