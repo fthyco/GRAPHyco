@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use GRAPHyco, please cite this software repository."
+title: "GRAPHyco"
+type: software
+authors:
+  - family-names: Fathy
+    given-names: Muhammad
+repository-code: "https://github.com/fthyco/GRAPHyco"
+license: MIT

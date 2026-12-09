@@ -1,0 +1,71 @@
+name: MLOSS adoption quality audit
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-adoption-quality.yml'
+      - 'tests/test_mloss_query_workflows.py'
+      - 'tests/test_mloss_gui_contracts.py'
+      - 'examples/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  full-package-coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libxcb-cursor0 libegl1 libgl1 libopengl0 libxkbcommon-x11-0
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[gui,dev]' pytest-cov 'ruff==0.14.6'
+          python -m pip check
+          python -m pip freeze > evidence/dependencies.txt
+          git rev-parse HEAD > evidence/sha.txt
+      - name: Full suite with actual Qt coverage
+        run: |
+          set -o pipefail
+          xvfb-run -a python -m pytest -ra --cov=graphyco --cov-branch --cov-report=term-missing --cov-report=json:evidence/coverage.json --cov-report=html:evidence/html --junitxml=evidence/junit.xml 2>&1 | tee evidence/tests.log
+      - name: Whole package and module coverage inventory
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path('evidence/coverage.json').read_text())
+          out={'package':d['totals'],'files':{k:v['summary'] for k,v in d['files'].items()}}
+          Path('evidence/coverage-inventory.json').write_text(json.dumps(out,indent=2))
+          for k,v in out['files'].items():
+              print(k,'lines',v['covered_lines'],v['num_statements'],'branches',v['covered_branches'],v['num_branches'])
+          print('PACKAGE',json.dumps(out['package']))
+          PY
+      - name: Verify examples and static quality
+        run: |
+          ruff check --select E4,E7,E9,F src tests examples
+          root="$PWD"
+          mkdir -p /tmp/graphyco-examples
+          cd /tmp/graphyco-examples
+          for example in "$root"/examples/*.py; do python "$example"; done
+          test -s trajectory.json
+          test -s benchmark.json
+          test -s report.html
+          cp trajectory.json benchmark.json report.html "$root/evidence/"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adoption-full-package-audit
+          path: evidence
+          if-no-files-found: error

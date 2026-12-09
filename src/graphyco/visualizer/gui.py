@@ -389,11 +389,11 @@ class VisualizerDesktopApp(QMainWindow):
         invariants_data = [
             ("Target Architecture", str(s.get("name", arch)), "Primary computational graph model"),
             ("Graph Density (D)", f"{s.get('density', 0.0):.4f}", "|E| / (|V|(|V|-1)) connectivity ratio"),
-            ("Connectivity Coherence (C)", f"{s.get('coherence', 0.0):.4f}", "Conservation of incoming vs outgoing gradient flow"),
-            ("Topological Bottleneck", f"{s.get('topological_bottleneck', 0.0):.4f}", "Peak betweenness centrality across DAG nodes"),
-            ("Structural Resilience (R)", f"{s.get('resilience', 0.0):.4f}", "Fraction of downstream paths preserved under ablation"),
+            ("Connectivity Coherence (C)", f"{s.get('coherence', 0.0):.4f}", "Degree-share uniformity heuristic (not gradient conservation)"),
+            ("Topological Bottleneck", f"{s.get('topological_bottleneck', 0.0):.4f}", "Degree concentration proxy (not shortest-path betweenness)"),
+            ("Structural Resilience (R)", f"{s.get('resilience', 0.0):.4f}", "Inverse aggregate structural cost (not measured ablation retention)"),
             ("Dynamic Bottleneck (G_max)", display_optional_number(s.get('grad_bottleneck_gmax', 0.0)), "Peak gradient accumulation concentration factor"),
-            ("Primary Bottleneck Node", str(s.get("bottleneck_node", "None")), "Layer exhibiting maximal gradient accumulation"),
+            ("Primary Bottleneck Node", str(s.get("bottleneck_node", "None")), "Node with maximal observed gradient concentration"),
             ("Spearman Rank (rho_AG)", display_optional_number(s.get('spearman_act_grad', 0.0)), "Rank correlation between activations and gradients"),
             ("Stability CV", display_optional_number(s.get('mean_stability_cv', 0.0)), "Temporal coefficient of variation across recorded steps"),
         ]

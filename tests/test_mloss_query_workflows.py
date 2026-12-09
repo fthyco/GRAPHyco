@@ -1,0 +1,108 @@
+"""Query and CLI contracts exercised as user workflows."""
+import json
+import runpy
+import sys
+import pytest
+import torch
+from torch import nn
+from graphyco.visualizer.query import QueryEngine, query_metrics, extract_benchmark_json, compute_ablation_map
+from graphyco.core.primitives import GraphState
+from graphyco.bridge.grad_bridge import LiveTrainingMonitor
+
+@pytest.fixture
+def payload():
+    a={"summary":{"name":"First","density":.25,"grad_bottleneck_gmax":2.0},
+       "nodes":{"a":{"has_parameters":True,"node_type":"call_module","activation":{"rms":2.},"activation_gradient":{"rms":.5}},
+                "b":{"has_parameters":False,"node_type":"call_function","activation":None,"activation_gradient":None},
+                "c":{"has_parameters":False}},
+       "edges":{"a->b":{},"a->c":{},"b->c":{}},
+       "static_graph":{"nodes":{"a":{"name":"Layer A","attributes":["linear"]}}},
+       "static_evaluation":{"perturbation_profile":{"a":4}},
+       "dynamic_evaluation":{"correspondence":{"node_categories":{"a":"Type I","b":"Type II"}},
+                             "attenuation":{"a->b":1},"anomalies":{"a":"example"},
+                             "temporal":{"a":{"cv":.1,"classification":"stable"}}}}
+    return {"architectures":{"First":a,"Second":{"summary":{"density":.5}}},
+            "step_trajectories":{"First":[{"nodes":{"a":{"act_rms":3.,"grad_rms":.7,"ratio_grad_act":.2,"param_grad_rms":.4}}}]},
+            "ablation_validation":{"First":{"a":.3}}}
+
+def test_query_navigation_and_filters(payload,tmp_path):
+    p=tmp_path/"example.json"
+    p.write_text(json.dumps(payload))
+    q=QueryEngine(str(p))
+    assert q.default_arch=="First"
+    assert q.list_architectures()==["First","Second"]
+    assert q.set_default("sec")=="Second"
+    assert q.get_summary()["density"]==.5
+    q.default_arch="First"
+    assert q.get_summary("all")=={k:v["summary"] for k,v in payload["architectures"].items()}
+    assert q.get_siblings("b")==["c"]
+    assert q.get_siblings("a")==[]
+    assert q.get_neighbors("b")=={"node_id":"b","predecessors":["a"],"successors":["c"],"siblings":["c"]}
+    assert [n["node_id"] for n in q.get_nodes(category="type i",has_params=True)]==["a"]
+    assert [n["node_id"] for n in q.get_nodes(has_params=False)]==["b","c"]
+    assert q.get_node_telemetry("a")["perturbation_cost"]==4
+    assert q.get_node_telemetry("a")["ablation_reachability_loss"]==.3
+    assert q.get_node_telemetry("a",step=99)["gradient_rms"]==.7
+    assert q.get_node_telemetry("b")["parameter_gradient_rms"] is None
+    assert q.get_step_trajectory(step=-1)==payload["step_trajectories"]["First"][0]
+    assert q.get_step_trajectory("Second",step=1)=={}
+    assert q.get_bottlenecks()[0]["gradient_bottleneck_gmax"]==2.
+    assert q.get_attenuation()=={"a->b":1}
+    assert q.get_anomalies()=={"a":"example"}
+    assert q.get_ablation()=={"a":.3}
+    assert q.describe().index.name=="Metric"
+    assert list(q.describe(siblings=True).columns)==["First","Second"]
+    assert list(q.describe(include_description=False).columns)==["Value"]
+    with pytest.raises(KeyError,match="Architecture"):
+        q.get_summary("missing")
+    with pytest.raises(KeyError,match="Node"):
+        q.get_node_telemetry("missing")
+    empty=QueryEngine({})
+    assert empty.default_arch==""
+    with pytest.raises(ValueError,match="No architectures"):
+        empty.get_summary()
+
+@pytest.mark.parametrize("alias,expected",[("grad",.5),("act",2.),("topo",4),("cv",.1),("loss",.3),("type","Type I"),("gradient_rms",.5)])
+def test_node_dispatch(payload,alias,expected):
+    assert QueryEngine(payload).query(node="a",metric=alias)==expected
+
+@pytest.mark.parametrize("metric,method",[("architectures","list_architectures"),("bottlenecks","get_bottlenecks"),("summary","get_summary"),("nodes","get_nodes"),("attenuation","get_attenuation"),("anomalies","get_anomalies"),("trajectory","get_step_trajectory")])
+def test_dispatch(payload,metric,method):
+    q=QueryEngine(payload)
+    assert q.query(metric=metric)==getattr(q,method)()
+
+def test_real_export_query_and_cli(tmp_path,monkeypatch,capsys):
+    torch.manual_seed(42)
+    model=nn.Sequential(nn.Linear(4,8),nn.Tanh(),nn.Linear(8,2))
+    x=torch.ones(3,4)
+    p=tmp_path/"benchmark.json"
+    data=extract_benchmark_json(model,inputs=x,steps=2,arch_name="Example",export_path=str(p))
+    assert json.loads(p.read_text())==data
+    assert len(data["step_trajectories"]["Example"])==2
+    assert not any(m._forward_hooks for m in model.modules())
+    assert query_metrics(data,metric="summary")==data["architectures"]["Example"]["summary"]
+    assert query_metrics(data,metric="ablation")==data["ablation_validation"]["Example"]
+    assert QueryEngine.from_model(model,inputs=x,steps=1).default_arch=="Sequential"
+    monkeypatch.setattr(sys,"argv",["graphyco","--json",str(p),"--query","summary"])
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("graphyco.visualizer",run_name="__main__")
+    assert exc.value.code==0
+    assert json.loads(capsys.readouterr().out)==data["architectures"]["Example"]["summary"]
+
+def test_monitor_export_and_errors(tmp_path):
+    model=nn.Linear(2,2)
+    monitor=LiveTrainingMonitor(model,mode="module")
+    try:
+        with pytest.raises(ValueError,match="no recorded"):
+            extract_benchmark_json(monitor)
+        with monitor.observe(0):
+            model(torch.ones(2,2)).sum().backward()
+        p=tmp_path/"monitor.json"
+        report=extract_benchmark_json(monitor,export_path=str(p))
+        assert json.loads(p.read_text())==report
+        assert report["step_trajectories"]["Linear"][0]["step"]==0
+    finally:
+        monitor.close()
+    assert compute_ablation_map(GraphState())=={}
+    with pytest.raises(TypeError,match="Cannot extract"):
+        extract_benchmark_json(object())
