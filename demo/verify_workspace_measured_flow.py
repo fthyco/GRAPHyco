@@ -65,8 +65,23 @@ def main():
                     page.locator("#flow-event").evaluate("(e,j)=>{e.value=j;e.dispatchEvent(new Event('input'))}",j)
                     expected={k for k in group if rows[1]["edge_flow"][k][mode+"_rms"] not in (0,None)}
                     assert set(page.locator('[data-flow-edge][data-current="true"]').evaluate_all("es=>es.map(e=>e.dataset.flowEdge)"))==expected
+                page.select_option("#flow-scope","sweep")
+                events=rows[1]["flow_events"][mode]
+                for j in range(len(events)):
+                    page.locator("#flow-event").evaluate("(e,j)=>{e.value=j;e.dispatchEvent(new Event('input'))}",j)
+                    weights={}
+                    for lag,w in enumerate((1,.48,.22,.10,.045)):
+                        if j>=lag:
+                            for key in events[j-lag]:weights.setdefault(key,w)
+                    actual=page.locator("[data-flow-edge]").evaluate_all("""es=>es.map(e=>({key:e.dataset.flowEdge,ratio:Number(e.getAttribute('opacity'))/Number(e.dataset.fullOpacity)}))""")
+                    assert actual and all(math.isclose(r["ratio"],weights.get(r["key"],.018),rel_tol=1e-9) for r in actual)
+                    assert page.evaluate("""()=>{const nodes=[...document.querySelectorAll('[data-node]')],strength=new Map(nodes.map(e=>[Number(e.dataset.nodeIndex),0]));for(const e of document.querySelectorAll('[data-flow-edge]')){const z=Number(e.dataset.strength)*Number(e.getAttribute('opacity'))/Number(e.dataset.fullOpacity);for(const i of [Number(e.dataset.sourceIndex),Number(e.dataset.targetIndex)])strength.set(i,Math.max(strength.get(i),z))}return nodes.every(e=>Math.abs(Number(e.dataset.incidentEmphasis)-strength.get(Number(e.dataset.nodeIndex)))<1e-9)}""")
                 page.select_option("#flow-scope","all")
             page.select_option("#theme","dark" if mode=="backward" else "light");page.screenshot(path=str(out/(mode+".png")))
+        # Changing a visual metric must reuse topology and geometry.
+        page.select_option("#flow-mode","forward")
+        assert page.evaluate("""()=>{const e=document.querySelector('[data-edge]'),n=document.querySelector('[data-node]'),d=e.getAttribute('d');document.querySelector('#flow-mode').value='backward';cartography.draw(false);return e===document.querySelector('[data-edge]')&&n===document.querySelector('[data-node]')&&d===e.getAttribute('d')}""")
+        assert page.evaluate("""()=>{const d=cartography.flowDomain('backward','absolute');return d.cap<=d.max&&d.k>0&&flowFraction(0,d)===0&&flowFraction(d.max,d)===1}""")
         # Real missing/zero edge values and null aggregate shape must not crash.
         page.select_option("#flow-mode","backward");seek(0);page.locator("[data-edge]").first.dispatch_event("click")
         assert "Measured shape" in page.locator("#inspect").inner_text()
@@ -75,5 +90,5 @@ def main():
         page.evaluate("(g)=>cartography.loadData({architectures:{hierarchy:{static_graph:g,edges:{'a->b':1}}}})",graph)
         page.select_option("#flow-mode","backward");assert page.locator("[data-flow-edge]").count()==0
         assert not errors,errors;browser.close()
-    (out/"p4.json").write_text(json.dumps({"checked_scalars":checked,"geometry":True,"direction":True,"fixed_domain":True,"event_order":True,"incomparable_delta":True,"containment_exclusion":True,"browser_errors":errors},indent=2))
+    (out/"p4.json").write_text(json.dumps({"checked_scalars":checked,"geometry":True,"direction":True,"fixed_domain":True,"event_order":True,"sweep_and_incident_emphasis":True,"retained_geometry":True,"incomparable_delta":True,"containment_exclusion":True,"browser_errors":errors},indent=2))
 if __name__=="__main__":main()
