@@ -79,7 +79,7 @@ function updateFlowUI(){
  const d=flowDomain(mode,delta),kind=flowKind(step()||arch()),observed=svg.querySelectorAll('[data-flow-available="true"]').length,all=graph().edges.length;
  status.textContent=(kind==='replay'?'Isolated diagnostic replay':kind==='archived'?'Archived paired diagnostic / training observations':'Legacy backward-only telemetry')+' · '+observed+'/'+all+' observed · fixed soft-log max '+fvalue(d.max)+(delta==='absolute'?' · dashed base: unavailable':' · signed delta: solid +, dashed −; incomparable: unavailable')+(eventMode?' · event '+(flowEventIndex+1)+'/'+events.length+' (order only)':'');
 }
-function renderFlow(d,base,overlay,defs,focusNodes){
+function renderFlow(d,base,overlay,defs,focusNodes,edgeGeometry){
  const mode=$('flow-mode').value,delta=$('flow-delta').value;
  if(mode==='structure')return;
  const domain=flowDomain(mode,delta),events=flowEvents(),eventMode=$('flow-scope').value==='event'&&events.length>0,active=new Set(events[flowEventIndex]||[]);
@@ -93,8 +93,8 @@ function renderFlow(d,base,overlay,defs,focusNodes){
   const z=flowFraction(v,domain),full=(.12+.66*z)*(inside?1:.045),opacity=full*(eventMode&&!active.has(key)?.065:1);
   let stroke=palette.ink;
   if(mode!=='contribution'&&delta==='absolute'){
-   const len=path.getTotalLength(),a=path.getPointAtLength(mode==='backward'?len:0),b=path.getPointAtLength(mode==='backward'?0:len),id='flow-'+i;
-   const gradient=element('linearGradient',{id,gradientUnits:'userSpaceOnUse',x1:a.x,y1:a.y,x2:b.x,y2:b.y},defs);
+   const geometry=edgeGeometry[i],a=geometry[mode==='backward'?1:0],b=geometry[mode==='backward'?0:1],id='flow-'+i;
+   const gradient=element('linearGradient',{id,gradientUnits:'userSpaceOnUse',x1:a[0],y1:a[1],x2:b[0],y2:b[1]},defs);
    for(const [offset,alpha] of [[0,.5],[.15,.53],[.35,.63],[.5,.75],[.65,.87],[.85,.97],[1,1]])element('stop',{offset,'stop-color':palette.ink,'stop-opacity':alpha},gradient);
    stroke='url(#'+id+')'
   }
@@ -214,7 +214,7 @@ function radial(d){
  const order=d.nodes.map((_,i)=>i).sort((a,b)=>d.depth[a]-d.depth[b]||a-b),out=Array(n);
  order.forEach((i,j)=>{const t=2*Math.PI*j/n-Math.PI/2;out[i]=[Math.cos(t),0,Math.sin(t)]});return out
 }
-function positions(d,m){if(m==='Layered')return arc(d);if(m==='Radial Atlas')return radial(d);if(!d.positions[m]){const p=force(d,m==='Hybrid'?2:3),md=Math.max(1,...d.depth);d.positions[m]=m==='Hybrid'?p.map((v,i)=>[v[0],v[1],1-2*d.depth[i]/md]):p}return d.positions[m]}
+function positions(d,m){if(m==='Layered'||m==='Radial Atlas'){if(!d.positions[m])d.positions[m]=m==='Layered'?arc(d):radial(d);return d.positions[m]}if(!d.positions[m]){const p=force(d,m==='Hybrid'?2:3),md=Math.max(1,...d.depth);d.positions[m]=m==='Hybrid'?p.map((v,i)=>[v[0],v[1],1-2*d.depth[i]/md]):p}return d.positions[m]}
 function projection(p){
  const [x,y,z]=p, a=x*Math.cos(yaw)-y*Math.sin(yaw), b=x*Math.sin(yaw)+y*Math.cos(yaw);
  return [a,z*Math.cos(pitch)-b*Math.sin(pitch),b*Math.cos(pitch)+z*Math.sin(pitch)]
@@ -337,15 +337,15 @@ function draw(refresh=true){
  const scale=Math.min((W*.72)/Math.max(.1,xmax-xmin),(H*.87)/Math.max(.1,ymax-ymin))*zoom, cx=(xmax+xmin)/2,cy=(ymax+ymin)/2;
  const screen=(x,y)=>[W/2+panX+(x-cx)*scale,H/2+panY-(y-cy)*scale];
  const Q=P.map(([x,y])=>screen(x,y));
- svg.replaceChildren();element('rect',{width:W,height:H,fill:palette.paper});const defs=element('defs');const marker=element('marker',{id:'arrow',markerWidth:4,markerHeight:4,refX:3,refY:2,orient:'auto',markerUnits:'userSpaceOnUse'},defs);element('path',{d:'M0 0 L4 2 L0 4',fill:'none',stroke:palette.edge,'stroke-width':.65},marker);
+ const frame=document.createDocumentFragment(),edgeGeometry=[];element('rect',{width:W,height:H,fill:palette.paper},frame);const defs=element('defs',{},frame);const marker=element('marker',{id:'arrow',markerWidth:4,markerHeight:4,refX:3,refY:2,orient:'auto',markerUnits:'userSpaceOnUse'},defs);element('path',{d:'M0 0 L4 2 L0 4',fill:'none',stroke:palette.edge,'stroke-width':.65},marker);
 
- const guides=element('g',{'aria-label':'Depth annotation guides'}), eg=element('g',{'aria-label':'Directed edges'}), fg=element('g',{'aria-label':'Measured continuous lines'}), ng=element('g',{'aria-label':'Graph nodes'}), lg=element('g',{'aria-label':'Node annotations'});
+ const guides=element('g',{'aria-label':'Depth annotation guides'},frame), eg=element('g',{'aria-label':'Directed edges'},frame), fg=element('g',{'aria-label':'Measured continuous lines'},frame), ng=element('g',{'aria-label':'Graph nodes'},frame), lg=element('g',{'aria-label':'Node annotations'},frame);
  if(layered&&$('labels').checked){
   const step=Math.max(1,Math.ceil(md/12));
   for(let dep=0;dep<=md;dep+=step){const v=projection([.92*Math.sin(Math.PI*dep/md),0,1-2*dep/md]);const [x,y]=screen(v[0],v[1]);element('line',{x1:54,y1:y,x2:x-8,y2:y,stroke:palette.guide,'stroke-width':.45,'stroke-dasharray':'2 5'},guides);txt(26,y+3,'D'+String(dep).padStart(3,'0'),{'font-size':8},guides)}
  }
- d.edges.forEach(([a,b],i)=>{const [x1,y1]=Q[a],[x2,y2]=Q[b],span=Math.abs(d.depth[b]-d.depth[a]),r=Math.min(5.2,1.6+.65*Math.sqrt(k[b])),dist=Math.hypot(x2-x1,y2-y1)||1;let tx=x2-(x2-x1)*r/dist,ty=y2-(y2-y1)*r/dist;const bend=layered?Math.min(190,Math.abs(y2-y1)*.33):0;const path=a===b?'M '+x1+' '+(y1-r)+' C '+(x1+25)+' '+(y1-30)+' '+(x1+25)+' '+(y1+30)+' '+x1+' '+(y1+r):'M '+x1+' '+y1+' Q '+((x1+x2)/2-bend)+' '+((y1+y2)/2)+' '+tx+' '+ty;const focus=selected>=0&&(a===selected||b===selected);const edgeEl=element('path',{d:path,fill:'none',stroke:focus?palette.focus:palette.edge,'stroke-width':focus?1.35:n>250?.48:n>60?.65:.9,opacity:focusNodes&&!focusNodes.has(a)&&!focusNodes.has(b)?.04:focus?.95:n>250?.36:n>60?.55:.8,'marker-end':$('arrows').checked?'url(#arrow)':'none','data-edge':i,'data-source':d.nodes[a],'data-target':d.nodes[b]},eg);edgeEl.style.cursor='pointer';edgeEl.addEventListener('click',e=>{if(!wasDrag){e.stopPropagation();inspectEdge(i)}});const title=element('title',{},edgeEl);title.textContent=d.nodes[a]+' → '+d.nodes[b]});
- renderFlow(d,eg,fg,defs,focusNodes);updateFlowUI();
+ d.edges.forEach(([a,b],i)=>{const [x1,y1]=Q[a],[x2,y2]=Q[b],span=Math.abs(d.depth[b]-d.depth[a]),r=Math.min(5.2,1.6+.65*Math.sqrt(k[b])),dist=Math.hypot(x2-x1,y2-y1)||1;let tx=x2-(x2-x1)*r/dist,ty=y2-(y2-y1)*r/dist;const bend=layered?Math.min(190,Math.abs(y2-y1)*.33):0;const path=a===b?'M '+x1+' '+(y1-r)+' C '+(x1+25)+' '+(y1-30)+' '+(x1+25)+' '+(y1+30)+' '+x1+' '+(y1+r):'M '+x1+' '+y1+' Q '+((x1+x2)/2-bend)+' '+((y1+y2)/2)+' '+tx+' '+ty;edgeGeometry[i]=a===b?[[x1,y1-r],[x1,y1+r]]:[[x1,y1],[tx,ty]];const focus=selected>=0&&(a===selected||b===selected);const edgeEl=element('path',{d:path,fill:'none',stroke:focus?palette.focus:palette.edge,'stroke-width':focus?1.35:n>250?.48:n>60?.65:.9,opacity:focusNodes&&!focusNodes.has(a)&&!focusNodes.has(b)?.04:focus?.95:n>250?.36:n>60?.55:.8,'marker-end':$('arrows').checked?'url(#arrow)':'none','data-edge':i,'data-source':d.nodes[a],'data-target':d.nodes[b]},eg);edgeEl.style.cursor='pointer';edgeEl.addEventListener('click',e=>{if(!wasDrag){e.stopPropagation();inspectEdge(i)}});const title=element('title',{},edgeEl);title.textContent=d.nodes[a]+' → '+d.nodes[b]});
+ renderFlow(d,eg,fg,defs,focusNodes,edgeGeometry);
  const ordering=[...d.nodes.keys()].sort((a,b)=>P[a][2]-P[b][2]||a-b);
  ordering.forEach(i=>{const [x,y]=Q[i],purpose=d.details[i].purpose,r=Math.min(5.2,1.6+.65*Math.sqrt(k[i])),attr={fill:palette.paper,stroke:palette.ink,'stroke-width':selected===i?2: .9,'data-node':d.nodes[i],class:'nodeitem'+(selected===i?' selected':''),opacity:focusNodes&&!focusNodes.has(i)?.15:1};let el;if(purpose==='placeholder'||purpose==='output')el=element('path',{...attr,d:'M'+x+' '+(y-r*1.2)+' L'+(x+r*1.2)+' '+y+' L'+x+' '+(y+r*1.2)+' L'+(x-r*1.2)+' '+y+' Z'},ng);else if(d.kind!=='module_hierarchy'&&purpose!=='call_module')el=element('rect',{...attr,x:x-r,y:y-r,width:2*r,height:2*r},ng);else el=element('circle',{...attr,cx:x,cy:y,r},ng);const value=values[i];if(mode!=='structure'){if(value===null){el.setAttribute('stroke-dasharray','2 2')}else if(mode==='type'){el.setAttribute('data-metric',String(value));el.setAttribute('fill',palette.ink);el.setAttribute('fill-opacity',({'Type I':.9,'Type II':.35,'Type III':.65,'Type IV':.1}[value]??.1));el.setAttribute('stroke-dasharray',({'Type I':'none','Type II':'1 2','Type III':'4 2','Type IV':'2 1 1 1'}[value]));el.setAttribute('data-category',value)}else{el.setAttribute('data-metric',String(value));el.setAttribute('fill',palette.ink);el.setAttribute('fill-opacity',String(maxValue?Math.min(1,Math.abs(value)/maxValue):0))}}const t=element('title',{},el);t.textContent=d.nodes[i]+' · degree '+k[i]+' · depth '+d.depth[i]+(mode==='structure'?'':' · '+fvalue(value));el.addEventListener('click',e=>{if(!wasDrag){e.stopPropagation();choose(i)}})});
  if($('labels').checked){
@@ -353,6 +353,7 @@ function draw(refresh=true){
   let last=45;ids.forEach(i=>{const [x,y]=Q[i],ly=Math.max(y,last+12);last=ly;const lx=Math.min(W-118,Math.max(x+25,W*.76));if(ly>754)return;element('path',{d:'M '+(x+5)+' '+y+' L '+(lx-8)+' '+ly+' H '+lx,fill:'none',stroke:palette.leader,'stroke-width':.55},lg);txt(lx+4,ly+3,d.nodes[i].length>24?d.nodes[i].slice(0,23)+'…':d.nodes[i],{'font-size':8,fill:palette.muted},lg)})
  }
 
+ svg.replaceChildren(frame);updateFlowUI();
  if(refresh)meta(d,k)
 }
 
