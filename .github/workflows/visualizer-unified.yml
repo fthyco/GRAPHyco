@@ -1,12 +1,13 @@
 name: GRAPHyco unified workspace acceptance P0-P5
 on:
   push:
-    branches: [visualizer-next]
+    branches: [visualizer-next, visual-max]
     paths:
       - 'src/graphyco/**'
       - 'tests/**'
       - 'demo/**'
       - 'docs/VISUALIZER*.md'
+      - 'docs/VISUAL_MAX_PROTOCOL.md'
       - 'docs/MEASURED_EDGE_FLOW.md'
       - 'pyproject.toml'
       - '.github/workflows/visualizer-unified.yml'

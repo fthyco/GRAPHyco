@@ -90,11 +90,15 @@ function paintNodeEmphasis(el,z,eventMode){
 
 function flowEvents(){const m=$('flow-mode').value;if($('flow-delta').value!=='absolute'||!['forward','backward'].includes(m))return [];const row=step()||arch();return flowKind(row)==='legacy'?[]:Array.isArray(row.flow_events?.[m])?row.flow_events[m]:[]}
 function stopFlow(){if(flowTimer!==null)clearInterval(flowTimer);flowTimer=null;$('flow-play').textContent='▶ Event'}
-function updateFlowUI(){
+function syncFlowControls(){
  const mode=$('flow-mode').value,delta=$('flow-delta').value,events=flowEvents(),eventMode=$('flow-scope').value!=='all'&&events.length>0;
  flowEventIndex=Math.min(flowEventIndex,Math.max(0,events.length-1));
  $('flow-delta').hidden=mode==='structure'||flowKind(step()||arch())==='legacy'||flowSeries().length<2;
  $('flow-scope').hidden=!events.length;$('flow-event').hidden=$('flow-play').hidden=!eventMode;$('flow-event').max=Math.max(0,events.length-1);$('flow-event').value=flowEventIndex;
+}
+function viewportWidth(){return Math.max(320,Math.min(2400,(svg.clientWidth/Math.max(1,svg.clientHeight))*H))}
+function updateFlowUI(){
+ const mode=$('flow-mode').value,delta=$('flow-delta').value,events=flowEvents(),eventMode=$('flow-scope').value!=='all'&&events.length>0;
  const status=$('flow-status');status.hidden=mode==='structure';if(mode==='structure')return;
  const d=flowDomain(mode,delta),kind=flowKind(step()||arch()),observed=svg.querySelectorAll('[data-flow-available="true"]').length,all=graph().edges.length;
  status.textContent=(kind==='replay'?'Isolated diagnostic replay':kind==='archived'?'Archived paired diagnostic / training observations':'Legacy backward-only telemetry')+' · '+observed+'/'+all+' observed · fixed q98 cap '+Number(d.cap.toPrecision(4))+' (max '+Number(d.max.toPrecision(4))+')'+(delta==='absolute'?' · dashed base: unavailable':' · signed delta: solid +, dashed −; incomparable: unavailable')+(eventMode?' · '+($('flow-scope').value==='sweep'?'recorded sweep':'event')+' '+(flowEventIndex+1)+'/'+events.length+' (order only)':'');
@@ -130,6 +134,7 @@ function renderFlow(d,base,overlay,defs,focusNodes,edgeGeometry,retained){
  return {strength,eventMode};
 }
 function paintFlowEvents(){
+ syncFlowControls();if(viewportWidth()!==W){draw(false);return}
  const events=flowEvents(),active=new Set(events[flowEventIndex]||[]),weights=eventWeights(events),eventMode=weights!==null,strength=Array(graph().nodes.length).fill(0);
  for(const e of svg.querySelectorAll('[data-flow-edge]')){const factor=eventFactor(weights,e.dataset.flowEdge),z=Number(e.dataset.strength)*factor,a=Number(e.dataset.sourceIndex),b=Number(e.dataset.targetIndex);e.dataset.current=String(eventMode&&active.has(e.dataset.flowEdge));e.setAttribute('opacity',Number(e.dataset.fullOpacity)*factor);strength[a]=Math.max(strength[a],z);strength[b]=Math.max(strength[b],z)}
  if($('flow-mode').value!=='structure')for(const el of svg.querySelectorAll('[data-node]'))paintNodeEmphasis(el,strength[Number(el.dataset.nodeIndex)]||0,eventMode);
@@ -165,6 +170,12 @@ function graphData(){
  const nodes=Object.keys(object(raw.nodes)).sort(),idx=new Map(nodes.map((n,i)=>[n,i]));
  const details=nodes.map(n=>raw.nodes[n]||{}),edgeDetails=Array.isArray(raw.edges)?raw.edges:[];
  const edges=edgeDetails.map(e=>{if(!idx.has(e.source)||!idx.has(e.target))throw Error('Invalid edge endpoint');return [idx.get(e.source),idx.get(e.target)]});
+ // Reuse geometry across observations with identical ordered structural identities.
+ // Raw metadata may change even when the drawable topology does not.
+ const previous=cache?.name===(keys[+model.value]||'')?cache.d:null,kind=raw.provenance?.graph_kind||'unknown';
+ if(previous&&previous.kind===kind&&previous.origin.edge_semantics===raw.provenance?.edge_semantics&&previous.nodes.length===nodes.length&&previous.edges.length===edges.length&&nodes.every((id,i)=>id===previous.nodes[i]&&details[i].purpose===previous.details[i].purpose)&&edges.every(([a,b],i)=>a===previous.edges[i][0]&&b===previous.edges[i][1]&&edgeDetails[i].edge_type===previous.edgeDetails[i].edge_type)){
+  previous.details=details;previous.edgeDetails=edgeDetails;previous.origin=raw.provenance||{};cache={raw,name:previous.name,d:previous};return previous
+ }
  const n=nodes.length,adj=Array.from({length:n},()=>[]),rev=Array.from({length:n},()=>[]);
  for(const [u,v] of edges){adj[u].push(v);rev[v].push(u)}
  const seen=new Set(),order=[];
@@ -369,7 +380,8 @@ function updateNodeVisual(el,d,i,k,mode,values,maxValue,emphasis){
  let t=el.firstElementChild;if(!t)t=element('title',{},el);t.textContent=d.nodes[i]+' · degree '+k[i]+' · depth '+d.depth[i]+(mode==='structure'?'':' · '+fvalue(value));
 }
 function draw(refresh=true){
- W=Math.max(320,Math.min(2400,(svg.clientWidth/Math.max(1,svg.clientHeight))*H));svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+ // Toolbar visibility changes can resize the canvas. Commit controls before reading geometry.
+ syncFlowControls();W=viewportWidth();svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
  const d=graph(),m=layout.value,layered=m==='Layered',n=d.nodes.length,md=Math.max(...d.depth,1),sceneKey=JSON.stringify([W,m,yaw,pitch,zoom,panX,panY,selected,$('focus-mode').value,$('depth-start').value,$('labels').checked,$('arrows').checked,document.documentElement.dataset.theme]);const k=scene?.d===d?scene.k:degree(d);
  if(!n){scene=null;svg.replaceChildren();element('rect',{width:W,height:H,fill:palette.paper});updateFlowUI();if(refresh)meta(d,k);return}
  const focusNodes=focusSet(d);$('depth-start').max=Math.max(0,...d.depth);const mode=$('metric').value,values=d.nodes.map(nid=>metric(nid,mode)),maxValue=values.reduce((m,v)=>typeof v==='number'?Math.max(m,Math.abs(v)):m,0);
@@ -449,5 +461,7 @@ $('theme').onchange=()=>{try{localStorage.setItem('graphyco-theme',$('theme').va
 try{const saved=localStorage.getItem('graphyco-theme');if(['system','light','dark'].includes(saved))$('theme').value=saved}catch(e){}
 media.addEventListener('change',()=>{if($('theme').value==='system')setTheme()});
 window.addEventListener('resize',()=>draw(false));
+// The canvas can resize without a window resize (e.g. toolbar wrapping).
+if(typeof ResizeObserver!=='undefined'){const observer=new ResizeObserver(()=>{if(viewportWidth()!==W)draw(false)});observer.observe(svg)}
 window.cartography={draw,positions,graph,metric,loadData,analysisRows,flowValue,flowDomain,flowEvents};setTheme();
 try{const embedded=$('embedded-data').textContent.trim();if(window.__GRAPHYCO_DATA__)loadData(window.__GRAPHYCO_DATA__);else if(embedded)loadData(JSON.parse(embedded));else {loadData({architectures:{}});fetch('dynamic_flow_benchmark.json').then(r=>{if(!r.ok)throw Error('No report');return r.json()}).then(loadData).catch(()=>{})}}catch(e){$('empty').hidden=false;$('empty').textContent='Invalid report: '+e.message}

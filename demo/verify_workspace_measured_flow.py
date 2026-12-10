@@ -82,6 +82,38 @@ def main():
         page.select_option("#flow-mode","forward")
         assert page.evaluate("""()=>{const e=document.querySelector('[data-edge]'),n=document.querySelector('[data-node]'),d=e.getAttribute('d');document.querySelector('#flow-mode').value='backward';cartography.draw(false);return e===document.querySelector('[data-edge]')&&n===document.querySelector('[data-node]')&&d===e.getAttribute('d')}""")
         assert page.evaluate("""()=>{const d=cartography.flowDomain('backward','absolute');return d.cap<=d.max&&d.k>0&&flowFraction(0,d)===0&&flowFraction(d.max,d)===1}""")
+        # V0 regression: toolbar wrapping is a real resize, not a mode change.
+        viewport_checks=[]
+        for width in (390,1024,1440,1500,1600,1920):
+            page.set_viewport_size({"width":width,"height":900})
+            page.select_option("#flow-mode","contribution")
+            page.select_option("#flow-mode","forward")
+            assert page.evaluate("()=>viewportWidth()===W"),width
+            assert page.evaluate("""()=>{const e=document.querySelector('[data-edge]'),n=document.querySelector('[data-node]'),d=e.getAttribute('d');document.querySelector('#flow-mode').value='backward';cartography.draw(false);return e===document.querySelector('[data-edge]')&&n===document.querySelector('[data-node]')&&d===e.getAttribute('d')}"""),width
+            for scope in ("sweep","all"):
+                page.select_option("#flow-scope",scope)
+                assert page.evaluate("()=>viewportWidth()===W"),(width,scope)
+            viewport_checks.append(width)
+        # Equal topology in distinct raw checkpoint objects should keep scene
+        # identity; the raw measurement must still advance to the new step.
+        page.select_option("#flow-mode","forward")
+        seek(0)
+        page.wait_for_function("()=>viewportWidth()===W")
+        result=page.evaluate("""()=>{const e=document.querySelector('[data-edge]'),n=document.querySelector('[data-node]'),g=graph(),d=e.getAttribute('d'),raw=currentRaw();const input=document.querySelector('#step-slider');input.value=1;input.dispatchEvent(new Event('input'));return {retained:e===document.querySelector('[data-edge]')&&n===document.querySelector('[data-node]'),geometry:d===e.getAttribute('d'),changedRaw:raw!==currentRaw(),graph:g===graph(),step:step().step}}""")
+        assert result=={"retained":True,"geometry":True,"changedRaw":True,"graph":True,"step":9},result
+        for key,r in rows[1]["edge_flow"].items():
+            assert inspect_values()[key]["value"]==r["forward_rms"],key
+        # Actual viewport resize legitimately invalidates projected geometry.
+        page.evaluate("""()=>{window.v0Edge=document.querySelector('[data-edge]');window.v0Path=v0Edge.getAttribute('d');window.v0Width=W}""")
+        page.set_viewport_size({"width":900,"height":700})
+        page.wait_for_function("()=>viewportWidth()===W&&W!==v0Width")
+        assert page.evaluate("""()=>v0Edge!==document.querySelector('[data-edge]')&&v0Path!==document.querySelector('[data-edge]').getAttribute('d')""")
+        assert page.locator("[data-edge]").count()==edge_count
+        assert page.locator("[data-node]").count()==len(rows[1]["static_graph"]["nodes"])
+        for key,r in rows[1]["edge_flow"].items():
+            assert inspect_values()[key]["value"]==r["forward_rms"],key
+        page.set_viewport_size({"width":1440,"height":900})
+        page.wait_for_function("()=>viewportWidth()===W")
         # Real missing/zero edge values and null aggregate shape must not crash.
         page.select_option("#flow-mode","backward");seek(0);page.locator("[data-edge]").first.dispatch_event("click")
         assert "Measured shape" in page.locator("#inspect").inner_text()
@@ -90,5 +122,5 @@ def main():
         page.evaluate("(g)=>cartography.loadData({architectures:{hierarchy:{static_graph:g,edges:{'a->b':1}}}})",graph)
         page.select_option("#flow-mode","backward");assert page.locator("[data-flow-edge]").count()==0
         assert not errors,errors;browser.close()
-    (out/"p4.json").write_text(json.dumps({"checked_scalars":checked,"geometry":True,"direction":True,"fixed_domain":True,"event_order":True,"sweep_and_incident_emphasis":True,"retained_geometry":True,"incomparable_delta":True,"containment_exclusion":True,"browser_errors":errors},indent=2))
+    (out/"p4.json").write_text(json.dumps({"checked_scalars":checked,"geometry":True,"direction":True,"fixed_domain":True,"event_order":True,"sweep_and_incident_emphasis":True,"retained_geometry":True,"v0_viewport_widths":viewport_checks,"v0_checkpoint_retention":True,"v0_resize_invalidation":True,"incomparable_delta":True,"containment_exclusion":True,"browser_errors":errors},indent=2))
 if __name__=="__main__":main()
