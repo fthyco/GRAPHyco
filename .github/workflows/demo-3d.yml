@@ -1,0 +1,49 @@
+name: GRAPHyco 3D topology demo
+on:
+  push:
+    branches: [demo]
+    paths:
+      - '.github/workflows/demo-3d.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+env:
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: graphyco-final-integrated-evidence
+          run-id: 48524190165
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: original
+      - name: Install exact archived wheel
+        run: |
+          git diff --exit-code d770f7167e2fa5460c60119ce8736da201348def HEAD -- src pyproject.toml experiments benchmarks
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install original/current/final-release-readiness/*.whl 'networkx==3.6.1' 'plotly==6.5.2' matplotlib scikit-learn
+          python -m pip check
+          mkdir -p output
+          python -m pip freeze > output/dependencies.txt
+      - name: Extract and render all 75 layouts
+        run: python demo/run.py original output
+      - name: Validate output
+        run: |
+          python -c "import json; d=json.load(open('output/verification.json')); assert d['graphs']==25 and d['layouts']==75"
+          test -s output/index.html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graphyco-3d-topology-demo
+          path: output/
+          if-no-files-found: error
