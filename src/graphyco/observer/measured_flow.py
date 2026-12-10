@@ -6,6 +6,7 @@ probe, not native training telemetry. Unsupported configurations fail closed.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 from collections import defaultdict
@@ -214,7 +215,7 @@ def _named_parity(a,b):
     if a.keys()!=b.keys():raise RuntimeError("Native/replay named tensor mismatch")
     return max((_parity(v,b[k]) for k,v in a.items()),default=0.)
 
-def measure_edge_flow(model:nn.Module,inputs:torch.Tensor,loss_fn:Optional[Callable]=None,*,step:int=0,allow_relu_replay:bool=False):
+def measure_edge_flow(model:nn.Module,inputs:torch.Tensor,loss_fn:Optional[Callable]=None,*,step:int=0,allow_relu_replay:bool=False,comparison_id:Optional[str]=None):
     """Return one verified diagnostic snapshot; never update caller weights.
 
     Explicitly supports isolated CPU eval FX replay, a single tensor input/output,
@@ -252,6 +253,8 @@ def measure_edge_flow(model:nn.Module,inputs:torch.Tensor,loss_fn:Optional[Calla
                 "edge_ports":observer.ports,"flow_events":events,"port_events":observer.events,
                 "flow_contract":{"schema":SCHEMA,"capture_mode":"isolated_eval_fx_replay","native_live":False,
                     "device":"cpu","dtype":str(inputs.dtype),"observation_kind":"diagnostic_probe","backward":"single_scalar_loss",
+                    "input_sha256":hashlib.sha256(inputs.detach().contiguous().numpy().tobytes()).hexdigest(),"input_shape":list(inputs.shape),
+                    "comparison_id":comparison_id if comparison_id is not None else "default_output_sum" if loss_fn is None else None,
                     "relu_replay_transformations":changed,"event_semantics":"consumer boundary / autograd callback order, not physical time",
                     "ratio_formula":"g/(a+1e-8)","parity_max_abs":parity,
                     "coverage":{m:sum(r["observed"][m] for r in edge_flow.values()) for m in ("forward","backward","contribution")}}}
@@ -266,4 +269,5 @@ def measured_flow_report(observations:Iterable[dict],name="Measured diagnostic r
     if any(signature(r)!=signature(rows[0]) for r in rows):raise ValueError("Snapshots have incompatible topology or measurement mode")
     if any(a["step"]>=b["step"] for a,b in zip(rows,rows[1:])):raise ValueError("Steps must strictly increase")
     return _json_safe({"architectures":{name:rows[-1]},"step_trajectories":{name:rows},"ablation_validation":{},
-                       "flow_contract":{"schema":SCHEMA,"capture_mode":"isolated_eval_fx_replay","native_live":False}})
+                       "flow_contract":{"schema":SCHEMA,"capture_mode":"isolated_eval_fx_replay","native_live":False,
+                                        "comparison_semantics":"delta requires identical input shape/hash, dtype and declared objective identity; does not establish equal model parameters"}})
