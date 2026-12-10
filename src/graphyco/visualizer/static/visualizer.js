@@ -46,7 +46,7 @@ function metric(nid,mode){
  if(mode==='type'){const v=lookup(de.correspondence?.node_categories,nid);return ['Type I','Type II','Type III','Type IV'].includes(v)?v:null}
  return null
 }
-function fvalue(v){return v===null||v===undefined?'N/A':typeof v==='number'?(Number.isFinite(v)?Number(v.toPrecision(6)).toString():'N/A'):typeof v==='object'?JSON.stringify(v):String(v)}
+function fvalue(v){return v===null||v===undefined?'N/A':typeof v==='number'?(Number.isFinite(v)?String(v):'N/A'):typeof v==='object'?JSON.stringify(v):String(v)}
 function addValue(parent,label,v){const row=document.createElement('div');row.className='value-row';const l=document.createElement('span'),r=document.createElement('span');l.textContent=label;r.textContent=fvalue(v);row.append(l,r);parent.append(row)}
 function currentRaw(){return step()?.static_graph||arch().static_graph||{nodes:{},edges:[]}}
 // SCC condensation gives a deterministic layer for every node, even for cyclic input.
@@ -152,7 +152,7 @@ function analysisRows(){
  ['Gradient anomalies',de.scope,de.value.anomalies],
  ['Edge attenuation',de.scope,de.value.attenuation??(step()?.dynamic_evaluation?null:a.attenuation)],
  ['Temporal stability',de.scope,de.value.temporal],
- ['Observation policy',de.scope,de.value.policy??{gradient_policy:'legacy_zero_fill (historical default; policy not serialized)'}],
+ ['Observation policy',de.scope,de.value.policy??(Object.keys(de.value).length?{gradient_policy:'legacy_zero_fill (historical default; policy not serialized)'}:null)],
  ['Coverage',de.scope,de.value.coverage],
  ['Metric populations',de.scope,de.value.metric_populations],
  ['Node identities',de.scope,de.value.observations],
@@ -191,6 +191,25 @@ function inspectEdge(i){
  const dyn=scopedEvaluation('dynamic');addValue(info,'Attenuation ('+dyn.scope+')',lookup(dyn.value.attenuation??(row?.dynamic_evaluation?null:arch().attenuation),k)??null);
  addValue(info,'Forward / contribution','Unavailable unless measured');
 }
+function temporalPlot(parent,nid){
+ const rows=trajectory(),series=rows.map((r,i)=>({step:finite(r.step),index:i,record:lookup(r.nodes||r.node_records,nid)}));
+ if(!series.length)return;
+ const axes=[['Activation','act_rms','activation','activation_rms'],['Gradient','grad_rms','activation_gradient'],['Parameter gradient','param_grad_rms','parameter_gradient']];
+ const validSteps=series.every((r,i)=>r.step!==null&&(i===0||r.step>series[i-1].step));
+ const xs=series.map(r=>validSteps?r.step:r.index),lo=xs[0],hi=xs.at(-1),W=240,H=100;
+ const title=document.createElement('p');title.className='key';title.textContent=validSteps?'Telemetry by recorded step':'Telemetry by observation index (step labels not strictly increasing)';parent.append(title);
+ for(const [label,flat,nested,alias] of axes){
+  const values=series.map(r=>measurement(r.record,flat,nested,alias)),observed=values.filter(v=>v!==null);
+  if(!observed.length)continue;
+  const max=Math.max(0,...observed),min=Math.min(0,...observed),span=max-min||1;
+  const svg=element('svg',{viewBox:'0 0 240 100',width:'100%',role:'img','aria-label':label+' trajectory','data-series':flat},parent);
+  element('line',{x1:20,x2:226,y1:76,y2:76,stroke:palette.muted,'stroke-width':.5},svg);
+  const points=series.map((r,i)=>({x:20+206*(hi===lo?.5:(xs[i]-lo)/(hi-lo)),y:values[i]===null?null:76-56*(values[i]-min)/span}));
+  let d='',active=false;
+  points.forEach((p,i)=>{if(p.y===null){active=false;return}d+=(active?' L':' M')+p.x+' '+p.y;active=true;const dot=element('circle',{cx:p.x,cy:p.y,r:2.1,fill:palette.ink,'data-step':series[i].step??'','data-index':i,'data-value':values[i]},svg);const t=element('title',{},dot);t.textContent='Step '+fvalue(series[i].step)+' · '+String(values[i])});
+  element('path',{d,fill:'none',stroke:palette.ink,'stroke-width':.8},svg);txt(20,11,label,{},svg);txt(20,91,String(lo),{},svg);txt(226,91,String(hi),{'text-anchor':'end'},svg);
+ }
+}
 function inspectNode(i){
  const d=graph(),nid=d.nodes[i],k=degree(d),info=$('inspect');info.replaceChildren();
  if(nid===undefined){info.textContent='Select a node.';return}
@@ -205,6 +224,7 @@ function inspectNode(i){
  addValue(info,'Temporal statistics ('+de.scope+')',lookup(de.value.temporal,nid)??null);
  const anomalies=de.value.anomalies;
  addValue(info,'Gradient anomalies ('+de.scope+')',anomalies?{vanishing:(anomalies.vanishing_nodes||[]).includes(nid),exploding:(anomalies.exploding_nodes||[]).includes(nid),status:anomalies.status??null}:null);
+ temporalPlot(info,nid);
  const pre=document.createElement('pre');pre.textContent=JSON.stringify({attributes:d.details[i].attributes,active:d.details[i].active,incoming:d.edges.filter(e=>e[1]===i).map(e=>d.nodes[e[0]]),outgoing:d.edges.filter(e=>e[0]===i).map(e=>d.nodes[e[1]])},null,2);info.append(pre)
 }
 function meta(d,k){
