@@ -10,3 +10,8 @@
 #flow-event{width:72px;accent-color:var(--ink)}
 [data-flow-edge]{transition:opacity 240ms ease-in-out}
 @media(prefers-reduced-motion:reduce){[data-flow-edge]{transition:none}}
+
+/* Refined cartography: no filters, no particles; emphasis is a presentation cue. */
+.nodeitem{transition:opacity 150ms ease,stroke-width 150ms ease}
+[data-flow-edge]{transition:opacity 160ms ease-in-out}
+@media(prefers-reduced-motion:reduce){.nodeitem,[data-flow-edge]{transition:none}}
