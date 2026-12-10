@@ -49,7 +49,9 @@ def test_live_cartography_actual_webengine():
             with torch.no_grad():
                 model(torch.ones(2, 2))
         window._poll_live_diagnostics()
-        assert evaluate(page, script) is None
+        assert evaluate(page, script + ' === null') is True
+        evaluate(page, "document.querySelector('#metric').value='gradient'; cartography.draw(false); true")
+        assert evaluate(page, "document.querySelector('[data-node=\"' + " + json.dumps(node_id) + " + '\"]').getAttribute('data-metric') === null") is True
     finally:
         window.close()
         diag.close()
