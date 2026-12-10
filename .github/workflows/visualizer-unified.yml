@@ -60,6 +60,11 @@ jobs:
         run: PYTHONPATH="$PWD/candidate/src" python candidate/demo/verify_production_visualizer.py output/P1/historical --demo-source output/P0/fixtures
       - name: P1 — workspace feature acceptance
         run: PYTHONPATH="$PWD/candidate/src" python candidate/demo/verify_workspace_contract.py output/P1 --fixtures output/P0/fixtures
+      - name: Install candidate distribution metadata
+        working-directory: candidate
+        run: |
+          python -m pip install --no-deps -e .
+          python -c "from importlib.metadata import version, requires; assert version('graphyco'); assert any(x.lower().startswith('scipy') for x in requires('graphyco')); print(version('graphyco'))"
       - name: P2 — analytical equivalence
         working-directory: candidate
         run: |
