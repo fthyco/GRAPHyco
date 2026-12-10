@@ -55,6 +55,8 @@ class LiveTrainingDiagnostics:
         self._layer_grad_norms: Dict[str, List[float]] = {}
         self._layer_act_norms: Dict[str, List[float]] = {}
         self._dead_neuron_ratios: Dict[str, float] = {}
+        self._observed_grad_rms: Dict[str, Optional[float]] = {}
+        self._observed_act_rms: Dict[str, Optional[float]] = {}
         self._active_bottleneck: Optional[str] = None
         self._gmax_value: float = 1.0
         self._health_status: str = GradientHealthStatus.HEALTHY
@@ -156,12 +158,15 @@ class LiveTrainingDiagnostics:
 
             # Analyze layer gradients
             grad_rms_map: Dict[str, float] = {}
+            self._observed_grad_rms = {}
+            self._observed_act_rms = {}
             has_nan_inf = False
             has_vanishing = False
             has_exploding = False
 
             for name, g in self._current_step_grads.items():
                 rms = float(torch.sqrt(torch.mean(g ** 2)).item()) if g.numel() > 0 else 0.0
+                self._observed_grad_rms[name] = rms if math.isfinite(rms) else None
                 if math.isnan(rms) or math.isinf(rms):
                     has_nan_inf = True
                     rms = 0.0
@@ -179,6 +184,7 @@ class LiveTrainingDiagnostics:
             # Analyze layer activations
             for name, a in self._current_step_acts.items():
                 rms = float(torch.sqrt(torch.mean(a ** 2)).item()) if a.numel() > 0 else 0.0
+                self._observed_act_rms[name] = rms if math.isfinite(rms) else None
                 self._layer_act_norms.setdefault(name, []).append(rms)
                 if len(self._layer_act_norms[name]) > self.history_len:
                     self._layer_act_norms[name].pop(0)
@@ -259,6 +265,8 @@ class LiveTrainingDiagnostics:
                 "active_bottleneck_layer": self._active_bottleneck,
                 "gmax": round(self._gmax_value, 4),
                 "layers": layer_summary,
+                "observed_gradient_rms": dict(self._observed_grad_rms),
+                "observed_activation_rms": dict(self._observed_act_rms),
                 "alerts": list(self._alerts),
             }
 
