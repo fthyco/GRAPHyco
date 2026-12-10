@@ -15,3 +15,9 @@
 .nodeitem{transition:opacity 150ms ease,stroke-width 150ms ease;stroke-linecap:round;stroke-linejoin:round}
 [data-flow-edge]{transition:opacity 160ms ease-in-out}
 @media(prefers-reduced-motion:reduce){.nodeitem,[data-flow-edge]{transition:none}}
+
+/* Presentation view is the very same SVG scene, not a separate simulation. */
+:root.cinema .bar,:root.cinema #panel,:root.cinema #flow-status{display:none!important}
+#cinema-controls{position:absolute;right:16px;top:16px;z-index:4;opacity:0;display:flex;gap:8px}
+#cinema-controls:hover,#cinema-controls:focus-within{opacity:1}
+:root.cinema [data-flow-edge],:root.cinema .nodeitem{transition:none!important}
