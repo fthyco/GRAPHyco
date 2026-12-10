@@ -1,0 +1,79 @@
+"""P4 browser gate on actual measured snapshots from the production API."""
+import argparse,json,math
+from pathlib import Path
+import torch
+from torch import nn
+from playwright.sync_api import sync_playwright
+from graphyco.observer.measured_flow import measure_edge_flow,measured_flow_report
+from graphyco.visualizer.renderer import Renderer
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument("output",type=Path);a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
+    class Fan(nn.Module):
+        def __init__(self):
+            super().__init__();self.a=nn.Linear(2,2,bias=False);self.b=nn.Linear(2,2,bias=False)
+        def forward(self,x):return self.a(x)+self.b(x)+x*0
+    torch.manual_seed(42);torch.set_num_threads(1);m=Fan().eval();x=torch.tensor([[1.,2.],[3.,4.]])
+    rows=[measure_edge_flow(m,x,step=3)]
+    with torch.no_grad():m.a.weight.mul_(.25);m.b.weight.mul_(2)
+    rows.append(measure_edge_flow(m,x,step=9))
+    rows.append(measure_edge_flow(m,x*2,step=21)) # deliberately incomparable
+    data=measured_flow_report(rows,"Fixed probe with incomparable last observation")
+    (out/"flow.json").write_text(json.dumps(data,allow_nan=False))
+    html=out/"workspace.html";Renderer().export(data,str(html))
+    checked=0
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(args=["--no-sandbox"]);page=browser.new_page(viewport={"width":1440,"height":900},reduced_motion="reduce")
+        errors=[];page.on("pageerror",lambda e:errors.append(str(e)));page.goto(html.as_uri())
+        assert page.locator("#flow-mode").input_value()=="structure"
+        assert page.locator("[data-flow-edge]").count()==0
+        edge_count=len(rows[0]["edge_flow"]);assert page.locator("[data-edge]").count()==edge_count
+        def seek(i):
+            page.locator("#step-slider").evaluate("(e,i)=>{e.value=i;e.dispatchEvent(new Event('input'))}",i)
+        def inspect_values():
+            return page.evaluate("""()=>Object.fromEntries([...document.querySelectorAll('[data-edge]')].map(e=>[e.dataset.source+'->'+e.dataset.target,{value:e.hasAttribute('data-flow-value')?Number(e.dataset.flowValue):null,available:e.dataset.flowAvailable,dash:e.getAttribute('stroke-dasharray')}]))""")
+        for mode in ("forward","backward","contribution"):
+            page.select_option("#flow-mode",mode);domain=page.evaluate("(m)=>cartography.flowDomain(m,'absolute')",mode)
+            for i,row in enumerate(rows):
+                seek(i);actual=inspect_values()
+                assert len(actual)==edge_count
+                for key,r in row["edge_flow"].items():
+                    expected=r[mode+"_rms"]
+                    assert actual[key]["value"]==expected,(mode,key,i)
+                    assert actual[key]["available"]==str(expected is not None).lower()
+                    if expected is None:assert actual[key]["dash"]=="2 4"
+                    checked+=1
+                assert page.evaluate("(m)=>cartography.flowDomain(m,'absolute')",mode)==domain
+                assert page.evaluate("""()=>[...document.querySelectorAll('[data-flow-edge]')].every(e=>{const k=e.dataset.flowEdge,b=[...document.querySelectorAll('[data-edge]')].find(p=>p.dataset.source+'->'+p.dataset.target===k);return b&&e.getAttribute('d')===b.getAttribute('d')})""")
+                if mode in ("forward","backward"):
+                    assert page.evaluate("""m=>[...document.querySelectorAll('[data-flow-edge]')].every(e=>{const id=e.getAttribute('stroke').slice(5,-1),g=document.getElementById(id),p=e.getPointAtLength(m==='backward'?e.getTotalLength():0);return g&&Math.abs(Number(g.getAttribute('x1'))-p.x)<.001&&Math.abs(Number(g.getAttribute('y1'))-p.y)<.001})""",mode)
+                else:assert page.locator("#flow-scope").is_hidden()
+            seek(1)
+            page.select_option("#flow-delta","first")
+            actual=inspect_values()
+            for key,r in rows[1]["edge_flow"].items():
+                v,b=r[mode+"_rms"],rows[0]["edge_flow"][key][mode+"_rms"]
+                expected=None if v is None or b is None else v-b
+                if expected is None:assert actual[key]["value"] is None
+                else:assert math.isclose(actual[key]["value"],expected,rel_tol=1e-12,abs_tol=1e-15)
+                checked+=1
+            seek(2);assert all(x["value"] is None for x in inspect_values().values())
+            page.select_option("#flow-delta","absolute");seek(1)
+            if mode in ("forward","backward"):
+                page.select_option("#flow-scope","event")
+                for j,group in enumerate(rows[1]["flow_events"][mode]):
+                    page.locator("#flow-event").evaluate("(e,j)=>{e.value=j;e.dispatchEvent(new Event('input'))}",j)
+                    expected={k for k in group if rows[1]["edge_flow"][k][mode+"_rms"] not in (0,None)}
+                    assert set(page.locator('[data-flow-edge][data-current="true"]').evaluate_all("es=>es.map(e=>e.dataset.flowEdge)"))==expected
+                page.select_option("#flow-scope","all")
+            page.select_option("#theme","dark" if mode=="backward" else "light");page.screenshot(path=str(out/(mode+".png")))
+        # Real missing/zero edge values and null aggregate shape must not crash.
+        page.select_option("#flow-mode","backward");seek(0);page.locator("[data-edge]").first.dispatch_event("click")
+        assert "Measured shape" in page.locator("#inspect").inner_text()
+        # Containment graphs cannot display tensor flow even with fabricated-looking fields.
+        graph={"nodes":{"a":{},"b":{}},"edges":[{"source":"a","target":"b","edge_type":"contains"}],"provenance":{"graph_kind":"module_hierarchy"}}
+        page.evaluate("(g)=>cartography.loadData({architectures:{hierarchy:{static_graph:g,edges:{'a->b':1}}}})",graph)
+        page.select_option("#flow-mode","backward");assert page.locator("[data-flow-edge]").count()==0
+        assert not errors,errors;browser.close()
+    (out/"p4.json").write_text(json.dumps({"checked_scalars":checked,"geometry":True,"direction":True,"fixed_domain":True,"event_order":True,"incomparable_delta":True,"containment_exclusion":True,"browser_errors":errors},indent=2))
+if __name__=="__main__":main()
