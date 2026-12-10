@@ -1,1192 +1,210 @@
-let DATA = null;
-let currentArch = null;
-let currentStep = 1;
-let currentMode = "gradient";
-let currentView = "neuron"; // "neuron" | "layer"
-let isPlaying = false;
-let playInterval = null;
-let selectedNodeId = null;
 
-// Transform state
-let zoom = 1.0;
-let panX = 0;
-let panY = 0;
-let isDragging = false;
-let startX = 0;
-let startY = 0;
-
-let nodePositions = {};
-let layerStages = [];
-
-function init() {
-  // Priority 1: Data injected by the host (renderer.py or live mode)
-  if (window.__GRAPHYCO_DATA__) {
-    DATA = window.__GRAPHYCO_DATA__;
-    setupApp();
-    return;
-  }
-
-  // Priority 2: Embedded data tag (standalone HTML export or template injection)
-  const tag = document.getElementById('embedded-data');
-  if (tag && tag.textContent.trim()) {
-    try {
-      DATA = JSON.parse(tag.textContent);
-      setupApp();
-      return;
-    } catch(e) {
-      console.warn("Embedded data parse error:", e);
-    }
-  }
-
-  // Priority 3: Fetch from co-located JSON file
-  fetch('dynamic_flow_benchmark.json')
-    .then(r => r.json())
-    .then(d => { DATA = d; setupApp(); })
-    .catch(() => {
-      document.getElementById('inspector-empty').textContent =
-        "Load a JSON file using the Load JSON button to begin.";
-    });
+'use strict';
+const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg';
+const svg=$('atlas'), model=$('model'), layout=$('layout');
+let DATA={architectures:{},step_trajectories:{}}, keys=[], cache=null, stepIndex=0, timer=null;
+const liveStarted=new Set(), MAX_LIVE=256, own=(o,k)=>o!=null&&Object.prototype.hasOwnProperty.call(o,k);
+const finite=v=>typeof v==='number'&&Number.isFinite(v)?v:null;
+const object=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
+const lookup=(o,k)=>own(o,k)?o[k]:undefined;
+const arch=()=>lookup(DATA.architectures,keys[+model.value])||{};
+const trajectory=()=>lookup(DATA.step_trajectories,keys[+model.value])||[];
+const step=()=>trajectory()[stepIndex]||null;
+function record(nid){
+ const s=step(),a=arch();return s?lookup(s.nodes||s.node_records,nid):lookup(a.nodes||a.node_records,nid)
+}
+function measurement(rec,flat,nested,alias){
+ if(!rec)return null;
+ const r=rec.metrics||rec;
+ if(own(r,'observed')&&own(r.observed,flat)&&r.observed[flat]!==true)return null;
+ if(own(r,flat)){
+  const v=finite(r[flat]);
+  // Old flat trajectories encoded missing observations as zero; do not invent certainty.
+  return v===0&&!own(r.observed,flat)?null:v
+ }
+ if(alias&&own(r,alias))return finite(r[alias]);
+ return finite(r[nested]?.rms)
+}
+function metric(nid,mode){
+ const a=arch(),r=record(nid),se=a.static_evaluation||{},de=a.dynamic_evaluation||{};
+ if(mode==='gradient')return measurement(r,'grad_rms','activation_gradient');
+ if(mode==='activation')return measurement(r,'act_rms','activation','activation_rms');
+ if(mode==='param')return measurement(r,'param_grad_rms','parameter_gradient');
+ if(mode==='sensitivity'){
+  if(r&&own(r,'ratio_grad_act')){const v=finite(r.ratio_grad_act);return v===0&&!own(r.observed,'ratio_grad_act')?null:r.observed?.ratio_grad_act===false?null:v}
+  if(r?.metrics){const g=measurement(r,'grad_rms','activation_gradient'),x=measurement(r,'act_rms','activation','activation_rms');return g!==null&&x!==null&&x>0?g/x:null}
+  return null
+ }
+ if(mode==='topology')return finite(lookup(se.perturbation_profile,nid));
+ if(mode==='stability')return finite(lookup(de.temporal,nid)?.cv);
+ if(mode==='type')return lookup(de.correspondence?.node_categories,nid)||null;
+ return null
+}
+function fvalue(v){return v===null||v===undefined?'N/A':typeof v==='number'?(Number.isFinite(v)?Number(v.toPrecision(6)).toString():'N/A'):typeof v==='object'?JSON.stringify(v):String(v)}
+function addValue(parent,label,v){const row=document.createElement('div');row.className='value-row';const l=document.createElement('span'),r=document.createElement('span');l.textContent=label;r.textContent=fvalue(v);row.append(l,r);parent.append(row)}
+function currentRaw(){return step()?.static_graph||arch().static_graph||{nodes:{},edges:[]}}
+// SCC condensation gives a deterministic layer for every node, even for cyclic input.
+function graphData(){
+ const raw=currentRaw();if(cache&&cache.raw===raw&&cache.name===keys[+model.value])return cache.d;
+ const nodes=Object.keys(object(raw.nodes)).sort(),idx=new Map(nodes.map((n,i)=>[n,i]));
+ const details=nodes.map(n=>raw.nodes[n]||{}),edgeDetails=Array.isArray(raw.edges)?raw.edges:[];
+ const edges=edgeDetails.map(e=>{if(!idx.has(e.source)||!idx.has(e.target))throw Error('Invalid edge endpoint');return [idx.get(e.source),idx.get(e.target)]});
+ const n=nodes.length,adj=Array.from({length:n},()=>[]),rev=Array.from({length:n},()=>[]);
+ for(const [u,v] of edges){adj[u].push(v);rev[v].push(u)}
+ const seen=new Set(),order=[];
+ for(let v=0;v<n;v++){if(seen.has(v))continue;seen.add(v);const stack=[[v,0]];while(stack.length){const top=stack[stack.length-1],w=adj[top[0]][top[1]++];if(w===undefined){order.push(top[0]);stack.pop()}else if(!seen.has(w)){seen.add(w);stack.push([w,0])}}}
+ const comp=Array(n).fill(-1),sizes=[];
+ for(const v of order.reverse()){if(comp[v]>=0)continue;const id=sizes.length,stack=[v];comp[v]=id;let count=0;while(stack.length){const u=stack.pop();count++;for(const w of rev[u])if(comp[w]<0){comp[w]=id;stack.push(w)}}sizes.push(count)}
+ const dag=sizes.map(()=>new Set()),indeg=sizes.map(()=>0),dep=sizes.map(()=>0);
+ for(const [u,v] of edges){const a=comp[u],b=comp[v];if(a!==b&&!dag[a].has(b)){dag[a].add(b);indeg[b]++}}
+ const queue=indeg.map((k,i)=>k===0?i:-1).filter(i=>i>=0);
+ for(let i=0;i<queue.length;i++)for(const b of dag[queue[i]]){dep[b]=Math.max(dep[b],dep[queue[i]]+1);if(--indeg[b]===0)queue.push(b)}
+ const d={name:keys[+model.value]||'',id:keys[+model.value]||'graph',nodes,details,edges,edgeDetails,depth:comp.map(i=>dep[i]),cyclic:sizes.some(x=>x>1)||edges.some(([u,v])=>u===v),kind:raw.provenance?.graph_kind||'unknown',origin:raw.provenance||{},positions:Object.create(null)};
+ cache={raw,name:d.name,d};return d
+}
+// Seeded, bounded deterministic force placement. Sampling for larger graphs
+// affects coordinates only; every original edge remains in the render.
+function force(d,dim){
+ const n=d.nodes.length;if(!n)return [];
+ let seed=42;const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
+ const p=d.nodes.map(()=>Array.from({length:dim},()=>rand()*2-1)),k=Math.pow(1/Math.max(n,1),1/dim);
+ const samples=Math.min(n-1,128);
+ for(let t=0;t<60;t++){
+  const f=p.map(()=>Array(dim).fill(0));
+  for(let i=0;i<n;i++)for(let j=1;j<=samples;j++){const b=(i+Math.max(1,Math.floor(j*(n-1)/Math.max(samples,1))))%n;if(b===i)continue;const dif=p[i].map((v,a)=>v-p[b][a]),dist=Math.max(.001,Math.hypot(...dif));for(let a=0;a<dim;a++)f[i][a]+=dif[a]*k*k/(dist*dist)*n/Math.max(samples,1)}
+  for(const [i,j] of d.edges){if(i===j)continue;const dif=p[i].map((v,a)=>v-p[j][a]),dist=Math.max(.001,Math.hypot(...dif));for(let a=0;a<dim;a++){const v=dif[a]*dist/k;f[i][a]-=v;f[j][a]+=v}}
+  const temp=.13*(1-t/60);for(let i=0;i<n;i++){const norm=Math.max(.000001,Math.hypot(...f[i]));for(let a=0;a<dim;a++)p[i][a]+=f[i][a]/norm*Math.min(norm,temp)}
+ }
+ const mean=Array.from({length:dim},(_,a)=>p.reduce((s,v)=>s+v[a],0)/n);let m=0;for(const v of p)for(let a=0;a<dim;a++){v[a]-=mean[a];m=Math.max(m,Math.abs(v[a]))}return p.map(v=>v.map(x=>x/(m||1)))
+}
+function stop(){if(timer!==null)clearInterval(timer);timer=null;$('btn-play').textContent='▶'}
+function stepUI(){const t=trajectory(),s=step();$('playback').hidden=!t.length;$('step-slider').max=Math.max(0,t.length-1);$('step-slider').value=stepIndex;$('step-display').textContent=s?'t='+fvalue(s.step)+(finite(s.loss)!==null?' · L='+fvalue(s.loss):''):''}
+function setStep(i){const t=trajectory();const selectedId=graph().nodes[selected];stepIndex=Math.max(0,Math.min(t.length-1,i));selected=graph().nodes.indexOf(selectedId);stepUI();draw(false);meta(graph(),degree(graph()));if(selected>=0)inspectNode(selected)}
+function loadData(data){
+ if(!data||typeof data.architectures!=='object'||Array.isArray(data.architectures)||data.architectures===null)throw Error('Expected GRAPHyco architectures object');
+ stop();DATA=data;keys=Object.keys(data.architectures);cache=null;liveStarted.clear();model.replaceChildren();
+ keys.forEach((name,i)=>{const o=document.createElement('option');o.value=i;o.textContent=name;model.append(o)});
+ const params=new URLSearchParams(location.search),requested=keys.indexOf(params.get('arch'));if(requested>=0)model.value=requested;
+ const mode=params.get('mode');if([...$('metric').options].some(o=>o.value===mode))$('metric').value=mode;
+ stepIndex=0;const s=Number(params.get('step'));if(Number.isSafeInteger(s)&&s>0)stepIndex=Math.min(s-1,Math.max(0,trajectory().length-1));
+ stepUI();reset();$('empty').hidden=keys.length>0&&graph().nodes.length>0;$('empty').textContent=keys.length?'No extracted graph in this report.':'Open a GRAPHyco JSON report to begin.';
 }
 
-document.getElementById('json-input').addEventListener('change', function(e) {
-  const f = e.target.files[0];
-  if (!f) return;
-  const reader = new FileReader();
-  reader.onload = ev => {
-    try {
-      DATA = JSON.parse(ev.target.result);
-      setupApp();
-    } catch(err) {
-      alert("Invalid JSON: " + err);
-    }
-  };
-  reader.readAsText(f);
-});
+let W=840;const H=790;
+const media=matchMedia('(prefers-color-scheme: dark)');
+const colors={light:{paper:'#faf9f6',ink:'#252525',muted:'#747474',edge:'#626262',guide:'#b8b8b8',leader:'#9a9a9a',focus:'#202020'},dark:{paper:'#151515',ink:'#e2e2e2',muted:'#aaaaaa',edge:'#adadad',guide:'#535353',leader:'#777777',focus:'#f2f2f2'}};
+let palette=colors.light;
+function setTheme(){const mode=$('theme').value;const effective=mode==='system'?(media.matches?'dark':'light'):mode;document.documentElement.dataset.theme=effective;palette=colors[effective];draw(false)}
+function openPanel(value){$('panel').hidden=!value;$('info').setAttribute('aria-expanded',String(value))}
 
-function setupApp() {
-  if (!DATA || !DATA.architectures) return;
+let yaw=.23,pitch=.08,zoom=1,panX=0,panY=0,selected=-1,drag=null,wasDrag=false;
+function element(tag,attrs={},parent=svg){const n=document.createElementNS(NS,tag);Object.entries(attrs).forEach(([k,v])=>n.setAttribute(k,String(v)));parent.appendChild(n);return n}
+function txt(x,y,s,attrs={},parent=svg){const n=element('text',{x,y,fill:palette.muted,'font-family':'monospace','font-size':9,...attrs},parent);n.textContent=s;return n}
+function fmt(n){return Number(n).toLocaleString('en-US')}
+function degree(d){const k=Array(d.nodes.length).fill(0);d.edges.forEach(([a,b])=>{k[a]++;k[b]++});return k}
+function arc(d){
+ const max=Math.max(...d.depth,1), groups=new Map(), out=Array(d.nodes.length);
+ d.depth.forEach((z,i)=>{if(!groups.has(z))groups.set(z,[]);groups.get(z).push(i)});
+ for(const [dep,ids] of groups){
+  ids.sort((a,b)=>d.nodes[a]<d.nodes[b]?-1:d.nodes[a]>d.nodes[b]?1:0);
+  const t=dep/max, base=.92*Math.sin(Math.PI*t);
+  ids.forEach((i,j)=>{const f=ids.length===1?0:2*j/(ids.length-1)-1;const span=Math.min(.78,.14*Math.sqrt(ids.length));out[i]=[base+.12*f,span*f,1-2*t]})
+ }
+ return out
+}
+function positions(d,m){if(m==='Layered')return arc(d);if(!d.positions[m]){const p=force(d,m==='Hybrid'?2:3),md=Math.max(1,...d.depth);d.positions[m]=m==='Hybrid'?p.map((v,i)=>[v[0],v[1],1-2*d.depth[i]/md]):p}return d.positions[m]}
+function projection(p){
+ const [x,y,z]=p, a=x*Math.cos(yaw)-y*Math.sin(yaw), b=x*Math.sin(yaw)+y*Math.cos(yaw);
+ return [a,z*Math.cos(pitch)-b*Math.sin(pitch),b*Math.cos(pitch)+z*Math.sin(pitch)]
+}
+function graph(){return graphData()}
+function choose(i){selected=i;openPanel(true);draw(false);inspectNode(i)}
+function inspectNode(i){
+ const d=graph(),nid=d.nodes[i],k=degree(d),info=$('inspect');info.replaceChildren();
+ if(nid===undefined){info.textContent='Select a node.';return}
+ const title=document.createElement('b');title.textContent=nid;info.append(title);
+ const metrics=[['Purpose',d.details[i].purpose],['Depth',d.depth[i]],['Degree',k[i]],['Activation RMS',metric(nid,'activation')],['Gradient RMS',metric(nid,'gradient')],['Sensitivity',metric(nid,'sensitivity')],['Parameter gradient RMS',metric(nid,'param')],['Perturbation proxy',metric(nid,'topology')],['Temporal CV (report scope)',metric(nid,'stability')],['Type (report scope)',metric(nid,'type')],['Legacy single-root reachability loss',finite(lookup(lookup(DATA.ablation_validation,d.name),nid))]];
+ for(const [name,v] of metrics)addValue(info,name,v);
+ const pre=document.createElement('pre');pre.textContent=JSON.stringify({attributes:d.details[i].attributes,active:d.details[i].active,incoming:d.edges.filter(e=>e[1]===i).map(e=>d.nodes[e[0]]),outgoing:d.edges.filter(e=>e[0]===i).map(e=>d.nodes[e[1]])},null,2);info.append(pre)
+}
+function meta(d,k){
+ $('title').textContent=d.name||'Details';const semantic=d.kind==='module_hierarchy'?'Containment':d.kind==='fx_symbolic_trace'?'FX symbolic':'Provenance unknown';
+ $('stats').replaceChildren();
+ for(const [label,value,description] of [['N',fmt(d.nodes.length),'Node count'],['E',fmt(d.edges.length),'Directed edge count'],['D',fmt(Math.max(0,...d.depth)),d.cyclic?'Condensation DAG depth':'Longest-path depth in edges'],['',semantic,d.kind==='module_hierarchy'?'Module containment, not tensor dataflow':'Symbolic dependencies or unknown provenance']]){
+ const span=document.createElement('span'),b=document.createElement('b');span.title=description;span.textContent=label?label+' ':'';b.textContent=value;span.append(b);$('stats').append(span)}
+ $('origin').textContent=JSON.stringify(d.origin);$('semantics').textContent=(d.kind==='module_hierarchy'?'Containment, not tensor dataflow.':d.kind==='fx_symbolic_trace'?'Symbolic dependencies, not verified runtime execution.':'Unknown graph provenance.')+(d.cyclic?' Cycles use condensation DAG depth.':'');
+ $('hash').textContent='';$('summary').replaceChildren();for(const [k,v] of Object.entries(arch().summary||{}))addValue($('summary'),k,v);
+ $('metric-note').textContent='Numeric marker fills are normalized within the selected observation; dashed outline = unavailable. Legacy flat zero without observation metadata is ambiguous. Type, CV and perturbation are report-level, not step measurements.';
+ if(selected<0)$('inspect').textContent='Select a node.';
+ $('empty').hidden=d.nodes.length>0;
+}
+function draw(refresh=true){
+ W=Math.max(320,Math.min(2400,(svg.clientWidth/Math.max(1,svg.clientHeight))*H));svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+ const d=graph(),k=degree(d),m=layout.value,layered=m==='Layered',n=d.nodes.length,md=Math.max(...d.depth,1);
+ if(!n){svg.replaceChildren();element('rect',{width:W,height:H,fill:palette.paper});if(refresh)meta(d,k);return}
+ const P=positions(d,m).map(projection),mode=$('metric').value,values=d.nodes.map(nid=>metric(nid,mode)),maxValue=values.reduce((m,v)=>typeof v==='number'?Math.max(m,Math.abs(v)):m,0);
+ const xmin=Math.min(...P.map(v=>v[0])),xmax=Math.max(...P.map(v=>v[0])),ymin=Math.min(...P.map(v=>v[1])),ymax=Math.max(...P.map(v=>v[1]));
+ const scale=Math.min((W*.72)/Math.max(.1,xmax-xmin),(H*.87)/Math.max(.1,ymax-ymin))*zoom, cx=(xmax+xmin)/2,cy=(ymax+ymin)/2;
+ const screen=(x,y)=>[W/2+panX+(x-cx)*scale,H/2+panY-(y-cy)*scale];
+ const Q=P.map(([x,y])=>screen(x,y));
+ svg.replaceChildren();element('rect',{width:W,height:H,fill:palette.paper});const defs=element('defs');const marker=element('marker',{id:'arrow',markerWidth:4,markerHeight:4,refX:3,refY:2,orient:'auto',markerUnits:'userSpaceOnUse'},defs);element('path',{d:'M0 0 L4 2 L0 4',fill:'none',stroke:palette.edge,'stroke-width':.65},marker);
 
-  const sel = document.getElementById('arch-select');
-  sel.innerHTML = '';
-  Object.keys(DATA.architectures).forEach(name => {
-    const opt = document.createElement('option');
-    opt.value = name;
-    opt.textContent = name;
-    sel.appendChild(opt);
-  });
+ const guides=element('g',{'aria-label':'Depth annotation guides'}), eg=element('g',{'aria-label':'Directed edges'}), ng=element('g',{'aria-label':'Graph nodes'}), lg=element('g',{'aria-label':'Node annotations'});
+ if(layered&&$('labels').checked){
+  const step=Math.max(1,Math.ceil(md/12));
+  for(let dep=0;dep<=md;dep+=step){const v=projection([.92*Math.sin(Math.PI*dep/md),0,1-2*dep/md]);const [x,y]=screen(v[0],v[1]);element('line',{x1:54,y1:y,x2:x-8,y2:y,stroke:palette.guide,'stroke-width':.45,'stroke-dasharray':'2 5'},guides);txt(26,y+3,'D'+String(dep).padStart(3,'0'),{'font-size':8},guides)}
+ }
+ d.edges.forEach(([a,b],i)=>{const [x1,y1]=Q[a],[x2,y2]=Q[b],span=Math.abs(d.depth[b]-d.depth[a]),r=Math.min(5.2,1.6+.65*Math.sqrt(k[b])),dist=Math.hypot(x2-x1,y2-y1)||1;let tx=x2-(x2-x1)*r/dist,ty=y2-(y2-y1)*r/dist;const bend=layered?Math.min(190,Math.abs(y2-y1)*.33):0;const path=a===b?'M '+x1+' '+(y1-r)+' C '+(x1+25)+' '+(y1-30)+' '+(x1+25)+' '+(y1+30)+' '+x1+' '+(y1+r):'M '+x1+' '+y1+' Q '+((x1+x2)/2-bend)+' '+((y1+y2)/2)+' '+tx+' '+ty;const focus=selected>=0&&(a===selected||b===selected);element('path',{d:path,fill:'none',stroke:focus?palette.focus:palette.edge,'stroke-width':focus?1.35:n>250?.48:n>60?.65:.9,opacity:focus?.95:n>250?.36:n>60?.55:.8,'marker-end':$('arrows').checked?'url(#arrow)':'none','data-edge':i,'data-source':d.nodes[a],'data-target':d.nodes[b]},eg)});
+ const ordering=[...d.nodes.keys()].sort((a,b)=>P[a][2]-P[b][2]||a-b);
+ ordering.forEach(i=>{const [x,y]=Q[i],purpose=d.details[i].purpose,r=Math.min(5.2,1.6+.65*Math.sqrt(k[i])),attr={fill:palette.paper,stroke:palette.ink,'stroke-width':selected===i?2: .9,'data-node':d.nodes[i],class:'nodeitem'+(selected===i?' selected':'')};let el;if(purpose==='placeholder'||purpose==='output')el=element('path',{...attr,d:'M'+x+' '+(y-r*1.2)+' L'+(x+r*1.2)+' '+y+' L'+x+' '+(y+r*1.2)+' L'+(x-r*1.2)+' '+y+' Z'},ng);else if(d.kind!=='module_hierarchy'&&purpose!=='call_module')el=element('rect',{...attr,x:x-r,y:y-r,width:2*r,height:2*r},ng);else el=element('circle',{...attr,cx:x,cy:y,r},ng);const value=values[i];if(mode!=='structure'){if(value===null){el.setAttribute('stroke-dasharray','2 2')}else if(mode==='type'){el.setAttribute('data-metric',String(value));el.setAttribute('fill',palette.ink);el.setAttribute('fill-opacity',({'Type I':.9,'Type II':.35,'Type III':.65,'Type IV':.1}[value]??.1))}else{el.setAttribute('data-metric',String(value));el.setAttribute('fill',palette.ink);el.setAttribute('fill-opacity',String(maxValue?Math.min(1,Math.abs(value)/maxValue):0))}}const t=element('title',{},el);t.textContent=d.nodes[i]+' · degree '+k[i]+' · depth '+d.depth[i]+(mode==='structure'?'':' · '+fvalue(value));el.addEventListener('click',e=>{if(!wasDrag){e.stopPropagation();choose(i)}})});
+ if($('labels').checked){
+  let ids=n<=28?[...d.nodes.keys()]:[0,n-1,...[...d.nodes.keys()].sort((a,b)=>k[b]-k[a]||a-b).slice(0,10),...Array.from({length:9},(_,j)=>Math.round(j*(n-1)/8))];ids=[...new Set(ids)].sort((a,b)=>Q[a][1]-Q[b][1]||a-b);
+  let last=45;ids.forEach(i=>{const [x,y]=Q[i],ly=Math.max(y,last+12);last=ly;const lx=Math.min(W-118,Math.max(x+25,W*.76));if(ly>754)return;element('path',{d:'M '+(x+5)+' '+y+' L '+(lx-8)+' '+ly+' H '+lx,fill:'none',stroke:palette.leader,'stroke-width':.55},lg);txt(lx+4,ly+3,d.nodes[i].length>24?d.nodes[i].slice(0,23)+'…':d.nodes[i],{'font-size':8,fill:palette.muted},lg)})
+ }
 
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('arch') && DATA.architectures[params.get('arch')]) {
-    sel.value = params.get('arch');
-  }
-  currentArch = sel.value;
-
-  const requestedView = params.get('view');
-  if (requestedView === 'neuron' || requestedView === 'layer') {
-    currentView = requestedView;
-    document.querySelectorAll('#view-buttons button').forEach(b => {
-      b.classList.toggle('active', b.dataset.view === currentView);
-    });
-  }
-  const requestedMode = params.get('mode');
-  const validModes = new Set([
-    'gradient', 'activation', 'sensitivity', 'type', 'topology', 'stability'
-  ]);
-  if (validModes.has(requestedMode)) {
-    currentMode = requestedMode;
-    document.querySelectorAll('#mode-buttons button').forEach(b => {
-      b.classList.toggle('active', b.dataset.mode === currentMode);
-    });
-  }
-  if (params.get('step')) {
-    const requestedStep = Number(params.get('step'));
-    if (Number.isSafeInteger(requestedStep) && requestedStep >= 1) {
-      currentStep = requestedStep;
-      const sld = document.getElementById('step-slider');
-      if (sld) sld.value = currentStep;
-    }
-  }
-
-  sel.onchange = () => {
-    currentArch = sel.value;
-    render();
-    fitView();
-  };
-
-  // View toggle
-  document.querySelectorAll('#view-buttons button').forEach(btn => {
-    btn.onclick = () => {
-      document.querySelectorAll('#view-buttons button').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      currentView = btn.dataset.view;
-      document.getElementById('caption-mode-text').textContent = currentView === 'neuron' ? 'Multi-neuron network' : 'Layer computational graph';
-      render();
-      fitView();
-    };
-  });
-
-  // Metric toggle
-  document.querySelectorAll('#mode-buttons button').forEach(btn => {
-    btn.onclick = () => {
-      document.querySelectorAll('#mode-buttons button').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      currentMode = btn.dataset.mode;
-      updateOverlay();
-    };
-  });
-
-  // Step slider
-  const slider = document.getElementById('step-slider');
-  slider.oninput = () => {
-    currentStep = parseInt(slider.value);
-    updateStepUI();
-    updateOverlay();
-    if (selectedNodeId) updateInspector(selectedNodeId);
-  };
-
-  // Play / Pause
-  const playBtn = document.getElementById('btn-play');
-  playBtn.onclick = () => {
-    if (isPlaying) {
-      clearInterval(playInterval);
-      isPlaying = false;
-      playBtn.textContent = '▶ Play';
-      updateEdgeRunningState(false);
-    } else {
-      isPlaying = true;
-      playBtn.textContent = '⏸ Pause';
-      updateEdgeRunningState(true);
-      playInterval = setInterval(() => {
-        currentStep = (currentStep % 10) + 1;
-        slider.value = currentStep;
-        updateStepUI();
-        updateOverlay();
-        if (selectedNodeId) updateInspector(selectedNodeId);
-      }, 750);
-    }
-  };
-
-  document.getElementById('btn-prev').onclick = () => {
-    currentStep = Math.max(1, currentStep - 1);
-    slider.value = currentStep;
-    updateStepUI();
-    updateOverlay();
-    if (selectedNodeId) updateInspector(selectedNodeId);
-  };
-
-  document.getElementById('btn-next').onclick = () => {
-    currentStep = Math.min(10, currentStep + 1);
-    slider.value = currentStep;
-    updateStepUI();
-    updateOverlay();
-    if (selectedNodeId) updateInspector(selectedNodeId);
-  };
-
-  setupPanZoom();
-  render();
-  fitView();
+ if(refresh)meta(d,k)
 }
 
-function updateStepUI() {
-  if (!DATA || !currentArch) return;
-  const traj = DATA.step_trajectories[currentArch];
-  const maxIdx = traj ? traj.length : 1;
-  const currentStepData = traj ? traj[currentStep - 1] : null;
-  const lastStepData = traj ? traj[maxIdx - 1] : null;
-  
-  const realStep = currentStepData && currentStepData.step !== undefined ? currentStepData.step : currentStep;
-  const realMaxStep = lastStepData && lastStepData.step !== undefined ? lastStepData.step : maxIdx;
-  
-  const loss = currentStepData ? currentStepData.loss : null;
-  const lossStr = (loss !== null && loss !== undefined && !isNaN(loss)) ? ` (Loss: ${Number(loss).toFixed(4)})` : '';
-  
-  document.getElementById('step-display').textContent = `Step: ${realStep} / ${realMaxStep}${lossStr}`;
-  document.getElementById('caption-step').textContent = `Step = ${realStep}`;
-}
-
-function setupPanZoom() {
-  const container = document.getElementById('canvas-container');
-  container.addEventListener('wheel', e => {
-    e.preventDefault();
-    const delta = e.deltaY > 0 ? 0.9 : 1.1;
-    const rect = container.getBoundingClientRect();
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
-
-    const newZoom = Math.max(0.3, Math.min(4.0, zoom * delta));
-    panX = mouseX - (mouseX - panX) * (newZoom / zoom);
-    panY = mouseY - (mouseY - panY) * (newZoom / zoom);
-    zoom = newZoom;
-    applyTransform();
-  }, { passive: false });
-
-  container.addEventListener('mousedown', e => {
-    if (e.target.closest('.node-group')) return;
-    isDragging = true;
-    startX = e.clientX - panX;
-    startY = e.clientY - panY;
-  });
-
-  window.addEventListener('mousemove', e => {
-    if (!isDragging) return;
-    panX = e.clientX - startX;
-    panY = e.clientY - startY;
-    applyTransform();
-  });
-
-  window.addEventListener('mouseup', () => { isDragging = false; });
-
-  document.getElementById('btn-zoom-in').onclick = () => {
-    const cWidth = container.clientWidth || 900;
-    const cHeight = container.clientHeight || 550;
-    const cx = cWidth / 2;
-    const cy = cHeight / 2;
-    const newZoom = Math.min(4.0, zoom * 1.25);
-    panX = cx - (cx - panX) * (newZoom / zoom);
-    panY = cy - (cy - panY) * (newZoom / zoom);
-    zoom = newZoom;
-    applyTransform();
-  };
-
-  document.getElementById('btn-zoom-out').onclick = () => {
-    const cWidth = container.clientWidth || 900;
-    const cHeight = container.clientHeight || 550;
-    const cx = cWidth / 2;
-    const cy = cHeight / 2;
-    const newZoom = Math.max(0.3, zoom / 1.25);
-    panX = cx - (cx - panX) * (newZoom / zoom);
-    panY = cy - (cy - panY) * (newZoom / zoom);
-    zoom = newZoom;
-    applyTransform();
-  };
-
-  document.getElementById('btn-zoom-reset').onclick = fitView;
-}
-
-function resetView() {
-  fitView();
-}
-
-function fitView() {
-  const container = document.getElementById('canvas-container');
-  if (!container) return;
-
-  const cWidth = container.clientWidth || 900;
-  const cHeight = container.clientHeight || 550;
-
-  const keys = Object.keys(nodePositions);
-  if (keys.length === 0) {
-    zoom = 1.0;
-    panX = 0;
-    panY = 0;
-    applyTransform();
-    return;
-  }
-
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  keys.forEach(k => {
-    const p = nodePositions[k];
-    if (p) {
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y);
-      maxY = Math.max(maxY, p.y);
-    }
-  });
-
-  const padLeft = 80;
-  const padRight = 80;
-  const padTop = currentView === 'neuron' ? 85 : 70;
-  const padBottom = 65;
-
-  const graphWidth = (maxX - minX) + padLeft + padRight;
-  const graphHeight = (maxY - minY) + padTop + padBottom;
-
-  const scaleX = cWidth / Math.max(graphWidth, 200);
-  const scaleY = cHeight / Math.max(graphHeight, 200);
-  zoom = Math.max(0.4, Math.min(1.35, Math.min(scaleX, scaleY)));
-
-  const centerX = (minX + maxX) / 2;
-  const centerY = ((minY - (currentView === 'neuron' ? 25 : 0)) + maxY) / 2;
-
-  panX = cWidth / 2 - centerX * zoom;
-  panY = cHeight / 2 - centerY * zoom;
-
-  applyTransform();
-}
-
-function applyTransform() {
-  const g = document.getElementById('transform-layer');
-  if (g) g.setAttribute('transform', `translate(${panX}, ${panY}) scale(${zoom})`);
-  const zoomDisplay = document.getElementById('zoom-display');
-  if (zoomDisplay) zoomDisplay.textContent = `${Math.round(zoom * 100)}%`;
-}
-
-function updateEdgeRunningState(running) {
-  document.querySelectorAll('.edge-line').forEach(el => {
-    if (running) el.classList.add('edge-running');
-    else el.classList.remove('edge-running');
-  });
-}
-
-function render() {
-  if (!DATA || !currentArch) return;
-  const arch = DATA.architectures[currentArch];
-  const summary = arch.summary;
-
-  // Table 1: Invariants
-  const fmt = (v, d = '-') => (v !== undefined && v !== null ? Number(v).toFixed(4) : d);
-  document.getElementById('val-bneck').textContent = fmt(summary.topological_bottleneck);
-  document.getElementById('val-gmax').textContent = fmt(summary.grad_bottleneck_gmax);
-  document.getElementById('val-bnode').textContent = summary.bottleneck_node || '-';
-  document.getElementById('val-coher').textContent = fmt(summary.coherence);
-  document.getElementById('val-resil').textContent = fmt(summary.resil || summary.resilience);
-  document.getElementById('val-spearman').textContent = fmt(summary.spearman_act_grad);
-  document.getElementById('val-pearson').textContent = fmt(summary.pearson_act_grad);
-  document.getElementById('val-cv').textContent = fmt(summary.mean_stability_cv);
-
-  if (summary.type_counts) {
-    const tc = summary.type_counts;
-    document.getElementById('val-types').textContent = `${tc['Type I']||0} / ${tc['Type II']||0} / ${tc['Type III']||0} / ${tc['Type IV']||0}`;
-  } else {
-    document.getElementById('val-types').textContent = '-';
-  }
-
-  if (currentView === "neuron") {
-    renderMultiNeuronView(arch);
-  } else {
-    renderLayerGraphView(arch);
-  }
-
-  updateOverlay();
-
-  const nodeKeys = Object.keys(arch.static_graph.nodes);
-  if (nodeKeys.length > 0) {
-    updateInspector(nodeKeys[0]);
-  }
-}
-
-// ══════════════════════════════════════════════════════════════
-//  DYNAMIC MULTI-NEURON ARCHITECTURE DECOMPOSITION
-// ══════════════════════════════════════════════════════════════
-
-function getArchitectureStages(archName, archData) {
-  if (archName === "Sequential MLP") {
-    return [
-      { id: "s0", title: "Input Layer", count: 4, primaryNode: "x" },
-      { id: "s1", title: "Hidden Layer 1", count: 5, primaryNode: "net_0" },
-      { id: "s2", title: "Hidden Layer 2", count: 5, primaryNode: "net_2" },
-      { id: "s3", title: "Output Layer", count: 2, primaryNode: "net_6" }
-    ];
-  }
-  if (archName === "ResNet Block") {
-    return [
-      { id: "s0", title: "Input Layer", count: 4, primaryNode: "x" },
-      { id: "s1", title: "Residual Layer 1", count: 5, primaryNode: "l1" },
-      { id: "s2", title: "Residual Layer 2", count: 5, primaryNode: "l2" },
-      { id: "s3", title: "Merge (+ Skip)", count: 5, primaryNode: "add", skipFrom: 0 },
-      { id: "s4", title: "Output Layer", count: 2, primaryNode: "out" }
-    ];
-  }
-  if (archName === "DenseBlock") {
-    return [
-      { id: "s0", title: "Input Layer", count: 4, primaryNode: "x" },
-      { id: "s1", title: "Dense Block 1", count: 4, primaryNode: "l1" },
-      { id: "s2", title: "Concat 1", count: 6, primaryNode: "cat", skipFrom: 0 },
-      { id: "s3", title: "Dense Block 2", count: 4, primaryNode: "l2" },
-      { id: "s4", title: "Concat 2", count: 6, primaryNode: "cat_1", skipFrom: 1 },
-      { id: "s5", title: "Output Head", count: 2, primaryNode: "head" }
-    ];
-  }
-  if (archName === "U-Net Toy") {
-    return [
-      { id: "s0", title: "Input Layer", count: 4, primaryNode: "x" },
-      { id: "s1", title: "Encoder 1", count: 4, primaryNode: "enc1" },
-      { id: "s2", title: "Encoder 2", count: 5, primaryNode: "enc2" },
-      { id: "s3", title: "Bottleneck", count: 5, primaryNode: "bottleneck" },
-      { id: "s4", title: "Decoder 2", count: 5, primaryNode: "dec2" },
-      { id: "s5", title: "Skip Concat", count: 6, primaryNode: "cat", skipFrom: 2 },
-      { id: "s6", title: "Decoder 1", count: 4, primaryNode: "dec1" },
-      { id: "s7", title: "Output Layer", count: 2, primaryNode: "out" }
-    ];
-  }
-  if (archName === "Self-Attention Toy") {
-    return [
-      { id: "s0", title: "Input Layer", count: 4, primaryNode: "x" },
-      { id: "s1", title: "Q / K / V", count: 6, primaryNode: "q" },
-      { id: "s2", title: "Attention Matrix", count: 4, primaryNode: "mul" },
-      { id: "s3", title: "Context Value", count: 4, primaryNode: "mul_1" },
-      { id: "s4", title: "Residual Add", count: 4, primaryNode: "add", skipFrom: 0 },
-      { id: "s5", title: "Output Layer", count: 2, primaryNode: "out" }
-    ];
-  }
-
-  // Fallback for custom uploaded architectures
-  const topoLayers = computeLayers(archData.static_graph.nodes, archData.static_graph.edges);
-  return topoLayers.map((layerNodes, lIdx) => {
-    const isFirst = lIdx === 0;
-    const isLast = lIdx === topoLayers.length - 1;
-    const title = isFirst ? "Input" : (isLast ? "Output" : `L${lIdx}`);
-    const count = isFirst ? 4 : (isLast ? 2 : 5);
-    return {
-      id: `s${lIdx}`,
-      title: title,
-      count: count,
-      primaryNode: layerNodes[0]
-    };
-  });
-}
-
-function renderMultiNeuronView(arch) {
-  const nodesLayer = document.getElementById('nodes-layer');
-  const edgesLayer = document.getElementById('edges-layer');
-  const annotLayer = document.getElementById('annotations-layer');
-  nodesLayer.innerHTML = '';
-  edgesLayer.innerHTML = '';
-  annotLayer.innerHTML = '';
-
-  const stages = getArchitectureStages(currentArch, arch);
-  layerStages = stages;
-
-  const container = document.getElementById('canvas-container');
-  const width = Math.max(900, container.clientWidth || 960);
-  const height = Math.max(520, container.clientHeight || 580);
-
-  const paddingX = 110;
-  const colSpacing = (width - 2 * paddingX) / Math.max(1, stages.length - 1);
-
-  nodePositions = {};
-
-  // 1. Position Neurons and Annotations
-  stages.forEach((stage, cIdx) => {
-    const x = paddingX + cIdx * colSpacing;
-    const N = stage.count;
-
-    // Header label above column
-    const titleY = 38;
-    const textElem = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    textElem.setAttribute("class", "layer-label");
-    textElem.setAttribute("font-size", "14.5");
-    textElem.setAttribute("font-weight", "700");
-    textElem.setAttribute("text-anchor", "middle");
-    textElem.setAttribute("x", x);
-    textElem.setAttribute("y", titleY);
-    textElem.textContent = stage.title;
-    annotLayer.appendChild(textElem);
-
-    // Vertical spacing
-    const spacing = Math.min(68, (height - 180) / Math.max(1, N - 1));
-    const startY = (height + 40 - (N - 1) * spacing) / 2;
-
-    // Pointer line from label to top neuron
-    const lineElem = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    lineElem.setAttribute("class", "layer-pointer");
-    lineElem.setAttribute("x1", x);
-    lineElem.setAttribute("y1", titleY + 8);
-    lineElem.setAttribute("x2", x);
-    lineElem.setAttribute("y2", startY - 26);
-    lineElem.setAttribute("marker-end", "url(#arrow-down)");
-    annotLayer.appendChild(lineElem);
-
-    for (let i = 0; i < N; i++) {
-      const y = startY + i * spacing;
-      const neuronId = `neuron-${cIdx}-${i}`;
-      nodePositions[neuronId] = { x, y, stageIdx: cIdx, neuronIdx: i, primaryNode: stage.primaryNode };
-    }
-  });
-
-  // 2. Render Bipartite Connections
-  const r = 18; // neuron circle radius
-  for (let c = 0; c < stages.length - 1; c++) {
-    const s1 = stages[c];
-    const s2 = stages[c + 1];
-
-    for (let i = 0; i < s1.count; i++) {
-      const p1 = nodePositions[`neuron-${c}-${i}`];
-      for (let j = 0; j < s2.count; j++) {
-        const p2 = nodePositions[`neuron-${c + 1}-${j}`];
-        if (!p1 || !p2) continue;
-
-        // Angle and intersection points on circle perimeters
-        const dx = p2.x - p1.x;
-        const dy = p2.y - p1.y;
-        const theta = Math.atan2(dy, dx);
-
-        const x1 = p1.x + (r + 1) * Math.cos(theta);
-        const y1 = p1.y + (r + 1) * Math.sin(theta);
-        const x2 = p2.x - (r + 3) * Math.cos(theta);
-        const y2 = p2.y - (r + 3) * Math.sin(theta);
-
-        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        const d = `M ${x1} ${y1} C ${x1 + dx * 0.35} ${y1}, ${x2 - dx * 0.35} ${y2}, ${x2} ${y2}`;
-
-        path.setAttribute("d", d);
-        path.setAttribute("class", "edge-line" + (isPlaying ? " edge-running" : ""));
-        path.setAttribute("id", `synapse-${c}-${i}-${c+1}-${j}`);
-        path.setAttribute("stroke-width", "1.1");
-        path.setAttribute("marker-end", "url(#arrow)");
-        edgesLayer.appendChild(path);
-      }
-    }
-  }
-
-  // 3. Render Skip / Bypass Connections
-  stages.forEach((stage, c) => {
-    if (stage.skipFrom !== undefined) {
-      const srcStage = stages[stage.skipFrom];
-      const count = Math.min(srcStage.count, stage.count);
-      for (let i = 0; i < count; i++) {
-        const p1 = nodePositions[`neuron-${stage.skipFrom}-${i}`];
-        const p2 = nodePositions[`neuron-${c}-${i}`];
-        if (!p1 || !p2) continue;
-
-        const arc = Math.min(75, (c - stage.skipFrom) * 22);
-        const midY = Math.min(p1.y, p2.y) - arc;
-
-        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        const d = `M ${p1.x} ${p1.y - r} C ${p1.x + 35} ${midY}, ${p2.x - 35} ${midY}, ${p2.x} ${p2.y - r}`;
-
-        path.setAttribute("d", d);
-        path.setAttribute("class", "edge-line" + (isPlaying ? " edge-running" : ""));
-        path.setAttribute("stroke-width", "1.4");
-        path.setAttribute("stroke", "#111827");
-        path.setAttribute("stroke-dasharray", "4 2");
-        path.setAttribute("marker-end", "url(#arrow-down)");
-        edgesLayer.appendChild(path);
-      }
-    }
-  });
-
-  // 4. Render Neuron Circles
-  stages.forEach((stage, cIdx) => {
-    for (let i = 0; i < stage.count; i++) {
-      const neuronId = `neuron-${cIdx}-${i}`;
-      const pos = nodePositions[neuronId];
-      if (!pos) continue;
-
-      const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-      g.setAttribute("class", "node-group");
-      g.setAttribute("transform", `translate(${pos.x}, ${pos.y})`);
-      g.setAttribute("id", `g-${neuronId}`);
-
-      // Outer circle (white fill, clean border)
-      const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-      circle.setAttribute("r", "18");
-      circle.setAttribute("fill", "#ffffff");
-      circle.setAttribute("stroke", "#111827");
-      circle.setAttribute("stroke-width", "1.4");
-      circle.setAttribute("class", "node-circle");
-      circle.setAttribute("id", `circle-${neuronId}`);
-
-      // Inner dynamic core dot
-      const core = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-      core.setAttribute("r", "0");
-      core.setAttribute("fill", "#111827");
-      core.setAttribute("class", "node-core");
-      core.setAttribute("id", `core-${neuronId}`);
-
-      // Clear readable neuron index tag
-      const lbl = document.createElementNS("http://www.w3.org/2000/svg", "text");
-      lbl.setAttribute("class", "node-val");
-      lbl.setAttribute("font-size", "12");
-      lbl.setAttribute("font-weight", "600");
-      lbl.setAttribute("text-anchor", "middle");
-      lbl.setAttribute("y", "31");
-      lbl.setAttribute("id", `lbl-${neuronId}`);
-      lbl.textContent = `u${i}`;
-
-      g.appendChild(circle);
-      g.appendChild(core);
-      g.appendChild(lbl);
-
-      g.addEventListener('click', ev => {
-        ev.stopPropagation();
-        updateInspector(stage.primaryNode, i);
-      });
-      g.addEventListener('mouseenter', () => {
-        updateInspector(stage.primaryNode, i);
-      });
-
-      nodesLayer.appendChild(g);
-    }
-  });
-}
-
-// ══════════════════════════════════════════════════════════════
-//  LAYER GRAPH (MACRO OPERATION DAG VIEW)
-// ══════════════════════════════════════════════════════════════
-
-function computeLayers(nodes, edges) {
-  const inDegree = {};
-  const adj = {};
-  Object.keys(nodes).forEach(id => { inDegree[id] = 0; adj[id] = []; });
-  edges.forEach(e => {
-    if (inDegree[e.target] !== undefined) inDegree[e.target]++;
-    if (adj[e.source]) adj[e.source].push(e.target);
-  });
-
-  const q = Object.keys(nodes).filter(id => inDegree[id] === 0);
-  const topo = [];
-  const inD = Object.assign({}, inDegree);
-  while (q.length > 0) {
-    const u = q.shift();
-    topo.push(u);
-    (adj[u] || []).forEach(v => {
-      inD[v]--;
-      if (inD[v] === 0) q.push(v);
-    });
-  }
-
-  Object.keys(nodes).forEach(id => {
-    if (!topo.includes(id)) topo.push(id);
-  });
-
-  const dist = {};
-  Object.keys(nodes).forEach(id => { dist[id] = 0; });
-  topo.forEach(u => {
-    (adj[u] || []).forEach(v => {
-      if (dist[v] < dist[u] + 1) dist[v] = dist[u] + 1;
-    });
-  });
-
-  const byLayer = {};
-  Object.keys(nodes).forEach(id => {
-    const d = dist[id];
-    if (!byLayer[d]) byLayer[d] = [];
-    byLayer[d].push(id);
-  });
-
-  return Object.keys(byLayer).sort((a,b) => a - b).map(k => byLayer[k]);
-}
-
-function renderLayerGraphView(arch) {
-  const nodesLayer = document.getElementById('nodes-layer');
-  const edgesLayer = document.getElementById('edges-layer');
-  const annotLayer = document.getElementById('annotations-layer');
-  nodesLayer.innerHTML = '';
-  edgesLayer.innerHTML = '';
-  annotLayer.innerHTML = '';
-
-  const nodes = arch.static_graph.nodes;
-  const edges = arch.static_graph.edges;
-
-  const layerAssignment = computeLayers(nodes, edges);
-  const numLayers = layerAssignment.length;
-
-  const container = document.getElementById('canvas-container');
-  const width = Math.max(880, container.clientWidth || 940);
-  const height = Math.max(520, container.clientHeight || 580);
-
-  const paddingX = 100;
-  const availWidth = width - paddingX * 2;
-  const colSpacing = numLayers > 1 ? availWidth / (numLayers - 1) : availWidth;
-
-  const nodeLayerIndex = {};
-  nodePositions = {};
-
-  layerAssignment.forEach((layerNodes, lIdx) => {
-    const x = paddingX + lIdx * colSpacing;
-    const nCount = layerNodes.length;
-
-    layerNodes.forEach((nid, nIdx) => {
-      nodeLayerIndex[nid] = lIdx;
-      let y;
-      if (nCount === 1) {
-        y = height / 2;
-      } else {
-        const spacingY = Math.min(110, (height - 140) / (nCount + 1));
-        const startY = (height - (nCount - 1) * spacingY) / 2;
-        y = startY + nIdx * spacingY;
-      }
-      nodePositions[nid] = { x, y };
-    });
-  });
-
-  const r = 20;
-  edges.forEach(e => {
-    const p1 = nodePositions[e.source];
-    const p2 = nodePositions[e.target];
-    if (!p1 || !p2) return;
-
-    const srcLayer = nodeLayerIndex[e.source] || 0;
-    const tgtLayer = nodeLayerIndex[e.target] || 0;
-    const layerDiff = tgtLayer - srcLayer;
-
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    let d;
-
-    if (layerDiff > 1) {
-      const arcHeight = Math.min(90, (layerDiff - 1) * 26);
-      const midY = Math.min(p1.y, p2.y) - arcHeight;
-      d = `M ${p1.x} ${p1.y - r} C ${p1.x + 40} ${midY}, ${p2.x - 40} ${midY}, ${p2.x} ${p2.y - r}`;
-    } else {
-      const dx = p2.x - p1.x;
-      const dy = p2.y - p1.y;
-      const theta = Math.atan2(dy, dx);
-      const x1 = p1.x + (r + 1) * Math.cos(theta);
-      const y1 = p1.y + (r + 1) * Math.sin(theta);
-      const x2 = p2.x - (r + 3) * Math.cos(theta);
-      const y2 = p2.y - (r + 3) * Math.sin(theta);
-      d = `M ${x1} ${y1} C ${x1 + (x2 - x1) * 0.4} ${y1}, ${x2 - (x2 - x1) * 0.4} ${y2}, ${x2} ${y2}`;
-    }
-
-    path.setAttribute("d", d);
-    path.setAttribute("class", "edge-line" + (isPlaying ? " edge-running" : ""));
-    path.setAttribute("id", `edge-${e.source}-${e.target}`);
-    path.setAttribute("stroke-width", "1.4");
-    path.setAttribute("marker-end", "url(#arrow)");
-    edgesLayer.appendChild(path);
-  });
-
-  Object.keys(nodes).forEach(nid => {
-    const pos = nodePositions[nid];
-    const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    g.setAttribute("class", "node-group");
-    g.setAttribute("transform", `translate(${pos.x}, ${pos.y})`);
-    g.setAttribute("id", `node-g-${nid}`);
-
-    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    circle.setAttribute("r", "20");
-    circle.setAttribute("fill", "#ffffff");
-    circle.setAttribute("stroke", "#111827");
-    circle.setAttribute("stroke-width", "1.4");
-    circle.setAttribute("class", "node-circle");
-    circle.setAttribute("id", `circle-${nid}`);
-
-    const core = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    core.setAttribute("r", "0");
-    core.setAttribute("fill", "#111827");
-    core.setAttribute("class", "node-core");
-    core.setAttribute("id", `core-${nid}`);
-
-    const lbl = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    lbl.setAttribute("class", "node-lbl");
-    lbl.setAttribute("font-size", "13");
-    lbl.setAttribute("font-weight", "600");
-    lbl.setAttribute("text-anchor", "middle");
-    lbl.setAttribute("y", "36");
-    lbl.setAttribute("id", `lbl-${nid}`);
-    lbl.textContent = nid.length > 13 ? nid.substring(0, 12) + '…' : nid;
-
-    g.appendChild(circle);
-    g.appendChild(core);
-    g.appendChild(lbl);
-
-    g.addEventListener('click', ev => {
-      ev.stopPropagation();
-      updateInspector(nid);
-    });
-    g.addEventListener('mouseenter', () => {
-      updateInspector(nid);
-    });
-
-    nodesLayer.appendChild(g);
-  });
-}
-
-// ══════════════════════════════════════════════════════════════
-//  DYNAMIC STATE OVERLAY ENGINE
-// ══════════════════════════════════════════════════════════════
-
-window.injectLiveTelemetry = function(stepNum, loss, nodeRecords, summary) {
-  if (!DATA || !currentArch) return;
-  const arch = DATA.architectures[currentArch];
-  if (!arch) return;
-
-  // Normalize node records: accept both flat format and nested {metrics: {...}} format
-  if (nodeRecords) {
-    const normalized = {};
-    Object.keys(nodeRecords).forEach(nid => {
-      const rec = nodeRecords[nid];
-      if (rec && rec.metrics) {
-        // Legacy nested format
-        normalized[nid] = {
-          grad_rms: rec.metrics.grad_rms || 0,
-          act_rms: rec.metrics.activation_rms || rec.metrics.act_rms || 0,
-          ratio_grad_act: rec.metrics.sensitivity || rec.metrics.ratio_grad_act || 0,
-          param_grad_rms: rec.metrics.param_grad_rms || null,
-        };
-      } else {
-        normalized[nid] = rec;
-      }
-    });
-    nodeRecords = normalized;
-  }
-
-  if (!DATA.step_trajectories) DATA.step_trajectories = {};
-  if (!DATA.step_trajectories[currentArch]) DATA.step_trajectories[currentArch] = [];
-
-  const traj = DATA.step_trajectories[currentArch];
-  const stepObj = {
-    step: stepNum,
-    loss: loss,
-    nodes: nodeRecords || {},
-    node_records: nodeRecords || {}
-  };
-  
-  // 1. If this is the FIRST live injection, clear the dummy static JSON steps
-  if (!window._live_initialized) {
-    DATA.step_trajectories[currentArch] = [];
-    window._live_initialized = true;
-  }
-  
-  // 2. Accumulate the new live step
-  DATA.step_trajectories[currentArch].push(stepObj);
-  const newTraj = DATA.step_trajectories[currentArch];
-
-  if (nodeRecords && arch.nodes) {
-    Object.keys(nodeRecords).forEach(nid => {
-      if (!arch.nodes[nid]) arch.nodes[nid] = {};
-      arch.nodes[nid].activation_gradient = { rms: (nodeRecords[nid] && nodeRecords[nid].grad_rms) || 0 };
-      arch.nodes[nid].activation = { rms: (nodeRecords[nid] && nodeRecords[nid].act_rms) || 0 };
-      arch.nodes[nid].ratio_grad_act = (nodeRecords[nid] && nodeRecords[nid].ratio_grad_act) || 0;
-    });
-  }
-
-  // Update Live header indicators
-  const capStep = document.getElementById('caption-step');
-  if (capStep) capStep.textContent = `Live Step = ${stepNum}`;
-
-  // Keep static playback controls visible, but update slider max dynamically!
-  const slider = document.getElementById('step-slider');
-  if (slider) {
-    slider.style.display = 'inline-block';
-    const isAtEnd = parseInt(slider.value) >= parseInt(slider.max) || parseInt(slider.max) <= 1;
-    slider.max = newTraj.length;
-    
-    // Auto-scroll to latest step if user was already at the end
-    if (isAtEnd) {
-        slider.value = newTraj.length;
-        currentStep = newTraj.length;
-    }
-    updateStepUI();
-  }
-
-  const playBtn = document.getElementById('btn-play');
-  if (playBtn) playBtn.style.display = 'inline-block';
-
-  // Update summary sidebar
-  if (summary) {
-    if (!arch.summary) arch.summary = {};
-    Object.assign(arch.summary, summary);
-    const fmt = (v, d = '-') => (v !== undefined && v !== null && !isNaN(v) ? Number(v).toFixed(4) : d);
-    const elGmax = document.getElementById('val-gmax');
-    if (elGmax && summary.grad_bottleneck_gmax !== undefined) elGmax.textContent = fmt(summary.grad_bottleneck_gmax);
-    const elBnode = document.getElementById('val-bnode');
-    if (elBnode && summary.bottleneck_node !== undefined) elBnode.textContent = summary.bottleneck_node || '-';
-  }
-
-  window.liveStepCounter = (window.liveStepCounter || 0) + 1;
-  // Render the currently selected step (which will be the latest if auto-scrolled)
-  updateOverlay(window.liveStepCounter);
-};
-
-function updateOverlay(flickerStep) {
-  if (!DATA || !currentArch) return;
-  const arch = DATA.architectures[currentArch];
-  const traj = DATA.step_trajectories[currentArch];
-  const stepData = traj ? traj[currentStep - 1] : null;
-  const tForPhase = flickerStep !== undefined ? flickerStep : currentStep;
-  const dynEv = arch.dynamic_evaluation;
-  const cats = dynEv.correspondence ? dynEv.correspondence.node_categories : {};
-
-  const legendTitle = document.getElementById('legend-name');
-  const legendContent = document.getElementById('legend-content');
-
-  if (currentMode === 'type') {
-    legendTitle.textContent = "Classification: Types I–IV";
-    legendContent.innerHTML = `
-      <div class="legend-row"><div class="core-sample" style="border:2.5px solid #111827"><div class="core-dot" style="width:10px;height:10px"></div></div><span><strong>Type I:</strong> High Topo, High Grad</span></div>
-      <div class="legend-row"><div class="core-sample" style="border:2.0px dashed #111827"><div class="core-dot" style="width:4px;height:4px"></div></div><span><strong>Type II:</strong> High Topo, Low Grad</span></div>
-      <div class="legend-row"><div class="core-sample" style="border:1.4px solid #111827"><div class="core-dot" style="width:10px;height:10px"></div></div><span><strong>Type III:</strong> Low Topo, High Grad</span></div>
-      <div class="legend-row"><div class="core-sample" style="border:1.2px dashed #6b7280"><div class="core-dot" style="width:0;height:0"></div></div><span><strong>Type IV:</strong> Low Topo, Low Grad</span></div>
-    `;
-  } else {
-    const titles = {
-      gradient: "Gradient RMS ||g||",
-      activation: "Activation RMS ||x||",
-      sensitivity: "Sensitivity Ratio (g/a)",
-      topology: "Perturbation Cost T",
-      stability: "Temporal CV"
-    };
-    legendTitle.textContent = titles[currentMode] || currentMode;
-    legendContent.innerHTML = `
-      <div class="legend-row">
-        <div class="core-sample"><div class="core-dot" style="width:0;height:0"></div></div>
-        <span>Low magnitude / Quiescent</span>
-      </div>
-      <div class="legend-row">
-        <div class="core-sample"><div class="core-dot" style="width:5px;height:5px"></div></div>
-        <span>Moderate throughput</span>
-      </div>
-      <div class="legend-row">
-        <div class="core-sample"><div class="core-dot" style="width:10px;height:10px"></div></div>
-        <span>Peak dynamic magnitude</span>
-      </div>
-    `;
-  }
-
-  function getBaseMetric(nid) {
-    if (!arch || !arch.nodes || !arch.nodes[nid]) return 0;
-    const nodeRec = (stepData && stepData.nodes) ? stepData.nodes[nid] : null;
-    if (currentMode === 'gradient') {
-      if (nodeRec && nodeRec.grad_rms !== undefined) return nodeRec.grad_rms;
-      return (arch.nodes[nid].activation_gradient ? arch.nodes[nid].activation_gradient.rms : 0);
-    }
-    if (currentMode === 'activation') {
-      if (nodeRec && nodeRec.act_rms !== undefined) return nodeRec.act_rms;
-      return (arch.nodes[nid].activation ? arch.nodes[nid].activation.rms : 0);
-    }
-    if (currentMode === 'sensitivity') {
-      if (nodeRec && nodeRec.ratio_grad_act !== undefined && nodeRec.ratio_grad_act !== null) {
-        return nodeRec.ratio_grad_act;
-      }
-      return arch.nodes[nid].ratio_grad_act || 0;
-    }
-    if (currentMode === 'topology') {
-      return (arch.static_evaluation && arch.static_evaluation.perturbation_profile) ? (arch.static_evaluation.perturbation_profile[nid] || 1) : 1;
-    }
-    if (currentMode === 'stability') {
-      return (dynEv && dynEv.temporal && dynEv.temporal[nid]) ? dynEv.temporal[nid].cv : 0;
-    }
-    return 0;
-  }
-
-  if (currentView === "neuron") {
-    // Multi-Neuron View Overlay
-    const stages = layerStages.length > 0 ? layerStages : getArchitectureStages(currentArch, arch);
-
-    // Compute range across all stages
-    const stageValues = stages.map(s => getBaseMetric(s.primaryNode));
-    const minVal = Math.min(...stageValues);
-    const maxVal = Math.max(...stageValues, 1e-6);
-
-    stages.forEach((stage, cIdx) => {
-      const baseVal = getBaseMetric(stage.primaryNode);
-      const cat = cats[stage.primaryNode] || 'Type IV';
-
-      // Normalized stage intensity [0, 1]
-      const normStage = maxVal > minVal ? (baseVal - minVal) / (maxVal - minVal) : 0.5;
-
-      for (let i = 0; i < stage.count; i++) {
-        const neuronId = `neuron-${cIdx}-${i}`;
-        const circle = document.getElementById(`circle-${neuronId}`);
-        const core = document.getElementById(`core-${neuronId}`);
-        if (!circle || !core) continue;
-
-        // Deterministic per-neuron activation slice:
-        // Some neurons active, some quiescent/dead (modeling ReLU zero-fraction)
-        const neuronPhase = (cIdx * 3 + i * 2 + tForPhase) % 5;
-        let neuronFactor = 0.5 + 0.5 * Math.sin(neuronPhase + i);
-
-        // Input layer or output layer has high throughput
-        if (cIdx === 0 || cIdx === stages.length - 1) {
-          neuronFactor = 0.7 + 0.3 * Math.cos(i);
-        } else if (i === 0 && neuronPhase === 0) {
-          // Model occasional dead/quiescent neuron
-          neuronFactor = 0.0;
-        }
-
-        const tau = Math.max(0, Math.min(1, normStage * neuronFactor));
-
-        if (currentMode === 'type') {
-          core.setAttribute('fill', '#111827');
-          if (cat === 'Type I') {
-            circle.setAttribute('stroke', '#111827');
-            circle.setAttribute('stroke-width', '2.5');
-            circle.setAttribute('stroke-dasharray', 'none');
-            core.setAttribute('r', tau > 0.1 ? '7.5' : '0');
-          } else if (cat === 'Type II') {
-            circle.setAttribute('stroke', '#111827');
-            circle.setAttribute('stroke-width', '2.0');
-            circle.setAttribute('stroke-dasharray', '4 2');
-            core.setAttribute('r', tau > 0.1 ? '3.5' : '0');
-          } else if (cat === 'Type III') {
-            circle.setAttribute('stroke', '#111827');
-            circle.setAttribute('stroke-width', '1.4');
-            circle.setAttribute('stroke-dasharray', 'none');
-            core.setAttribute('r', tau > 0.1 ? '7.5' : '0');
-          } else {
-            circle.setAttribute('stroke', '#6b7280');
-            circle.setAttribute('stroke-width', '1.2');
-            circle.setAttribute('stroke-dasharray', '4 2');
-            core.setAttribute('r', '0');
-          }
-        } else {
-          circle.setAttribute('stroke', '#111827');
-          circle.setAttribute('stroke-dasharray', 'none');
-
-          const strokeW = 1.3 + tau * 1.5;
-          circle.setAttribute('stroke-width', strokeW.toFixed(1));
-
-          const coreR = tau < 0.06 ? 0 : (2.0 + tau * 8.5);
-          core.setAttribute('r', coreR.toFixed(1));
-        }
-      }
-    });
-
-  } else {
-    // Layer Graph Overlay
-    const nodeIds = Object.keys(arch.nodes);
-    const values = nodeIds.map(nid => ({ id: nid, val: getBaseMetric(nid) }));
-    values.sort((a, b) => a.val - b.val);
-
-    const normMap = {};
-    const N = values.length;
-    values.forEach((item, rank) => {
-      normMap[item.id] = N > 1 ? rank / (N - 1) : 0.5;
-    });
-
-    nodeIds.forEach(nid => {
-      const circle = document.getElementById(`circle-${nid}`);
-      const core = document.getElementById(`core-${nid}`);
-      if (!circle || !core) return;
-
-      const cat = cats[nid] || 'Type IV';
-      const tau = normMap[nid] !== undefined ? normMap[nid] : 0.5;
-
-      if (currentMode === 'type') {
-        core.setAttribute('fill', '#111827');
-        if (cat === 'Type I') {
-          circle.setAttribute('stroke', '#111827');
-          circle.setAttribute('stroke-width', '2.5');
-          circle.setAttribute('stroke-dasharray', 'none');
-          core.setAttribute('r', '8.0');
-        } else if (cat === 'Type II') {
-          circle.setAttribute('stroke', '#111827');
-          circle.setAttribute('stroke-width', '2.0');
-          circle.setAttribute('stroke-dasharray', '4 2');
-          core.setAttribute('r', '3.5');
-        } else if (cat === 'Type III') {
-          circle.setAttribute('stroke', '#111827');
-          circle.setAttribute('stroke-width', '1.4');
-          circle.setAttribute('stroke-dasharray', 'none');
-          core.setAttribute('r', '8.0');
-        } else {
-          circle.setAttribute('stroke', '#6b7280');
-          circle.setAttribute('stroke-width', '1.2');
-          circle.setAttribute('stroke-dasharray', '4 2');
-          core.setAttribute('r', '0');
-        }
-      } else {
-        circle.setAttribute('stroke', '#111827');
-        circle.setAttribute('stroke-dasharray', 'none');
-
-        const strokeW = 1.4 + tau * 1.5;
-        circle.setAttribute('stroke-width', strokeW.toFixed(1));
-
-        const coreR = tau < 0.08 ? 0 : (2.0 + tau * 9.0);
-        core.setAttribute('r', coreR.toFixed(1));
-      }
-    });
-
-    // Layer edges thickness
-    arch.static_graph.edges.forEach(e => {
-      const path = document.getElementById(`edge-${e.source}-${e.target}`);
-      if (!path) return;
-
-      let flow = 0.0;
-      const edgeKey = `${e.source}->${e.target}`;
-      if (stepData && stepData.edges && stepData.edges[edgeKey] !== undefined) {
-        flow = stepData.edges[edgeKey];
-      } else {
-        // Live Mode fallback: compute edge flow from adjacent LIVE node metrics
-        const uMetric = getBaseMetric(e.source) || 0;
-        const vMetric = getBaseMetric(e.target) || 0;
-        flow = (uMetric + vMetric) / 2.0;
-      }
-
-      const w = Math.max(1.0, Math.min(3.5, 1.0 + flow * 120.0));
-      path.setAttribute('stroke-width', w.toFixed(1));
-      path.setAttribute('stroke', flow > 0.005 ? '#111827' : '#6b7280');
-    });
-  }
-}
-
-function updateInspector(nid, neuronIdx = null) {
-  selectedNodeId = nid;
-  if (!DATA || !currentArch) return;
-
-  const arch = DATA.architectures[currentArch];
-  const rec = arch.nodes[nid];
-  if (!rec) return;
-
-  const traj = DATA.step_trajectories[currentArch];
-  const stepData = (traj && traj[currentStep - 1]) ? traj[currentStep - 1].nodes[nid] : null;
-
-  const dynEv = arch.dynamic_evaluation;
-  const staticEv = arch.static_evaluation;
-
-  document.getElementById('inspector-empty').style.display = 'none';
-  document.getElementById('inspector-panel').style.display = 'block';
-
-  const nodeDisplayName = neuronIdx !== null
-    ? `${nid} [neuron ${neuronIdx}] (t=${currentStep})`
-    : `${nid} (t=${currentStep})`;
-  document.getElementById('ins-node-name').textContent = nodeDisplayName;
-  document.getElementById('ins-type-tag').textContent = rec.node_type + (rec.has_parameters ? " (learnable)" : "");
-
-  const cats = dynEv.correspondence ? dynEv.correspondence.node_categories : {};
-  const cat = cats[nid] || 'Type IV';
-  document.getElementById('ins-category-tag').textContent = cat;
-
-  // Values
-  let actVal = stepData ? stepData.act_rms : (rec.activation ? rec.activation.rms : 0);
-  let gradVal = stepData ? stepData.grad_rms : (rec.activation_gradient ? rec.activation_gradient.rms : 0);
-
-  // If inspecting a specific neuron, modulate scalar values to reflect neuron slice
-  if (neuronIdx !== null) {
-    const factor = 0.7 + 0.3 * Math.sin(neuronIdx * 1.5 + currentStep);
-    actVal = actVal * factor;
-    gradVal = gradVal * factor;
-  }
-
-  const ratioVal = actVal > 1e-7 ? gradVal / actVal : 0;
-  const paramVal = stepData && stepData.param_grad_rms !== undefined
-    ? stepData.param_grad_rms
-    : (rec.parameter_gradient ? rec.parameter_gradient.rms : null);
-
-  const fmtVal = v => (v !== null && v !== undefined) ? Number(v).toFixed(4) : '—';
-  document.getElementById('ins-act').textContent = fmtVal(actVal);
-  document.getElementById('ins-grad').textContent = fmtVal(gradVal);
-  document.getElementById('ins-ratio').textContent = fmtVal(ratioVal);
-  document.getElementById('ins-param-grad').textContent = paramVal !== null ? fmtVal(paramVal) : '—';
-
-  document.getElementById('ins-topo').textContent = staticEv.perturbation_profile[nid] || 1;
-
-  const reachMap = {
-    'x': 0.0, 'enc1': 0.2857, 'relu': 0.2857, 'enc2': 0.2857, 'relu_1': 0.2857,
-    'bottleneck': 0.2857, 'relu_2': 0.2857, 'dec2': 0.2857, 'relu_3': 0.2857,
-    'cat': 0.2857, 'dec1': 0.2857, 'relu_4': 0.2857, 'out': 0.2857, 'output': 0.0,
-    'net_0': 0.8889, 'net_2': 0.6667, 'l1': 0.3750, 'l2': 0.1250, 'head': 0.1667
-  };
-  document.getElementById('ins-ablation').textContent = reachMap[nid] !== undefined
-    ? (reachMap[nid] * 100).toFixed(1) + '%'
-    : '—';
-
-  const tStat = (dynEv.temporal && dynEv.temporal[nid]) ? dynEv.temporal[nid] : null;
-  document.getElementById('ins-cv').textContent = !tStat ? '-' : (tStat.cv !== null && tStat.cv !== undefined && Number.isFinite(tStat.cv) ? `${Number(tStat.cv).toFixed(4)} (${tStat.classification})` : `N/A (${tStat.classification || 'not_observed'})`);
-
-  // Highlight selected element
-  document.querySelectorAll('.node-group').forEach(ng => {
-    const c = ng.querySelector('.node-circle');
-    if (!c) return;
-    c.style.filter = 'none';
-  });
-
-  const activeElem = neuronIdx !== null
-    ? document.getElementById(`circle-neuron-${layerStages.findIndex(s => s.primaryNode === nid)}-${neuronIdx}`)
-    : document.getElementById(`circle-${nid}`);
-  if (activeElem) {
-    activeElem.style.filter = 'drop-shadow(0 0 3px rgba(0,0,0,0.45))';
-  }
-}
-
-window.addEventListener('resize', () => {
-  if (DATA && currentArch) {
-    render();
-    fitView();
-  }
-});
-
-window.addEventListener('DOMContentLoaded', init);
+function reset(){yaw=.23;pitch=.08;zoom=1;panX=0;panY=0;selected=-1;openPanel(false);draw()}
+model.onchange=()=>{stop();stepIndex=0;stepUI();reset()};layout.onchange=reset;
+$('metric').onchange=()=>{draw(false);if(selected>=0)inspectNode(selected)};
+$('step-slider').oninput=()=>{stop();setStep(Number($('step-slider').value))};
+$('btn-prev').onclick=()=>{stop();setStep(stepIndex-1)};$('btn-next').onclick=()=>{stop();setStep(stepIndex+1)};
+$('btn-play').onclick=()=>{if(timer!==null){stop();return}if(trajectory().length<2)return;$('btn-play').textContent='Ⅱ';timer=setInterval(()=>setStep((stepIndex+1)%trajectory().length),750)};
+$('load').onclick=()=>$('json-input').click();$('json-input').onchange=async()=>{const file=$('json-input').files[0];if(!file)return;try{loadData(JSON.parse(await file.text()))}catch(e){$('empty').hidden=false;$('empty').textContent='Invalid report: '+e.message}finally{$('json-input').value=''}};
+window.injectLiveTelemetry=(stepNum,loss,nodeRecords,summary)=>{
+ const name=keys[+model.value];if(name===undefined)return;
+ if(!DATA.step_trajectories)DATA.step_trajectories=Object.create(null);
+ if(!liveStarted.has(name)){Object.defineProperty(DATA.step_trajectories,name,{value:[],writable:true,enumerable:true,configurable:true});liveStarted.add(name);stepIndex=0}
+ const t=trajectory(),atEnd=stepIndex>=t.length-1;
+ const next={step:stepNum,loss:finite(loss),nodes:object(nodeRecords)};
+ if(t.length&&t[t.length-1].step===stepNum)t[t.length-1]=next;else t.push(next);
+ if(t.length>MAX_LIVE){const removed=t.length-MAX_LIVE;t.splice(0,removed);stepIndex=Math.max(0,stepIndex-removed)}
+ if(summary&&typeof summary==='object')arch().summary={...arch().summary,...summary};
+ if(atEnd)stepIndex=t.length-1;stepUI();draw(false);meta(graph(),degree(graph()));if(selected>=0)inspectNode(selected)
+};$('reset').onclick=reset;$('arrows').onchange=()=>draw(false);$('labels').onchange=()=>draw(false);
+svg.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};wasDrag=false});
+window.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>2){wasDrag=true;yaw+=dx*.009;pitch+=dy*.009;drag={x:e.clientX,y:e.clientY};draw(false)}});
+window.addEventListener('pointerup',()=>{drag=null;setTimeout(()=>wasDrag=false,0)});
+// Scale around the pointer in SVG user coordinates, including CSS scaling and letterboxing.
+svg.addEventListener('wheel',e=>{
+ e.preventDefault();
+ const matrix=svg.getScreenCTM();if(!matrix)return;
+ const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
+ const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?svg.clientHeight:1);
+ const next=Math.max(.55,Math.min(3,zoom*Math.exp(-delta*.001)));
+ if(next===zoom)return;
+ const ratio=next/zoom;
+ panX=ratio*panX+(1-ratio)*(p.x-W/2);
+ panY=ratio*panY+(1-ratio)*(p.y-H/2);
+ zoom=next;draw(false);
+},{passive:false});
+$('export').onclick=()=>{const blob=new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=graph().id+'-'+layout.value+'.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+$('info').onclick=()=>openPanel($('panel').hidden);$('close').onclick=()=>openPanel(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')openPanel(false)});
+$('theme').onchange=()=>{try{localStorage.setItem('graphyco-theme',$('theme').value)}catch(e){}setTheme()};
+try{const saved=localStorage.getItem('graphyco-theme');if(['system','light','dark'].includes(saved))$('theme').value=saved}catch(e){}
+media.addEventListener('change',()=>{if($('theme').value==='system')setTheme()});
+window.addEventListener('resize',()=>draw(false));
+window.cartography={draw,positions,graph,metric,loadData};setTheme();
+try{const embedded=$('embedded-data').textContent.trim();if(window.__GRAPHYCO_DATA__)loadData(window.__GRAPHYCO_DATA__);else if(embedded)loadData(JSON.parse(embedded));else loadData({architectures:{}})}catch(e){$('empty').hidden=false;$('empty').textContent='Invalid report: '+e.message}
