@@ -1,0 +1,17 @@
+# Measured flow candidate scope (P3-P5)
+
+This is an implementation candidate, not a release claim. The unified workflow remains the acceptance gate. P0-P2 passed in run 48597742977; P3 was blocked then because no production implementation/test existed. P3-P5 implementation and tests were subsequently added. Verify the combined candidate SHA before claiming success.
+
+## Supported initial measured-flow mode
+
+`from graphyco.observer.measured_flow import measure_edge_flow, measured_flow_report`
+
+The new API measures an isolated CPU eval-mode FX diagnostic replay, not native live training. It preserves the caller's model/optimizer and uses separate copies for native reference and instrumented execution. Supported input/output: single nonempty CPU strided float32/float64 tensor and scalar objective, one backward. User module hooks, training mode, unrecognized mutating operations and unsupported input/parameter types reject. Known in-place ReLU conversion is explicit opt-in and applied only to the isolated copy. Native/replay numerical checks compare logits, loss, input and parameter gradients, buffers, parameter values and RNG; the copy's state is checked after eval. This is not a proof of arbitrary Python side-effect/alias equivalence or original in-place live capture. No CUDA, AMP, DDP, torch.compile, multi-backward or arbitrary dynamic graph support is advertised.
+
+Each FX argument occurrence and source output path has its own structured port identifier and recorded RMS fields, statuses, and callback events. The dependency display uses pooled RMS over element counts only when all relevant ports are observed; partial measurements are unavailable at aggregate level. Per-port records remain inspectable. The contribution is RMS(a*g), not product of RMS or causal importance. Node stats use legacy definitions; new edge telemetry remains separate from legacy aggregate gradients.
+
+Comparisons of new diagnostic snapshots require identical input bytes/shape, dtype, stable port identity, and declared objective identity. Default objective is output sum; custom loss comparability requires a user-declared comparison_id. Objective identity is a caller assertion, not inferred. Recorded event ordering is not execution duration. Legacy transfer archive is identified as archived paired diagnostic/training observations, not native live measurements; its within-series deltas are descriptive, not model-only changes.
+
+P4 integrates structure, forward, backward and contribution modes, fixed scales, event focus, signed deltas, monochrome continuous lines, edge inspection and reduced motion. Original structural and node overlays remain available. P5 exercises a real notebook kernel/iframe, Qt tests, bounded native module history and CPU/browser benchmarks. Full measured replay is restricted to sampled diagnostic use; it is not the full-flow native training mode described as a future gate in the audit. Hardware and full native training parity require independent work. Archived 25 topologies are reproducible in CI; DenseNet transfer archive numeric comparisons remain historical evidence unless rerun on the final renderer.
+
+Do not automatically merge/release. Failures must be fixed or the advertised scope explicitly reduced after review. P5 records performance and enforces declared browser and structural stress gates; per-mode RSS after execution is not isolated peak memory. The process high-water RSS is separately recorded. The complete original audit remains the broader roadmap.
