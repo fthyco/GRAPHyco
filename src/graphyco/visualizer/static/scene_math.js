@@ -18,7 +18,7 @@ function projectPoint(p,yaw,pitch){
 }
 function curveGeometry(Q,a,b,layered,r){
  const [x1,y1]=Q[a],[x2,y2]=Q[b],dist=Math.hypot(x2-x1,y2-y1)||1,tx=x2-(x2-x1)*r/dist,ty=y2-(y2-y1)*r/dist,bend=layered?Math.min(190,Math.abs(y2-y1)*.33):0;
- return {path:a===b?'M '+x1+' '+(y1-r)+' C '+(x1+25)+' '+(y1-30)+' '+(x1+25)+' '+(y1+30)+' '+x1+' '+(y1+r):'M '+x1+' '+y1+' Q '+((x1+x2)/2-bend)+' '+((y1+y2)/2)+' '+tx+' '+ty,endpoints:a===b?[[x1,y1-r],[x1,y1+r]]:[[x1,y1],[tx,ty]]}
+ return {start:a===b?[x1,y1-r]:[x1,y1],end:a===b?[x1,y1+r]:[tx,ty],controls:a===b?[[x1+25,y1-30],[x1+25,y1+30]]:[[(x1+x2)/2-bend,(y1+y2)/2]],path:a===b?'M '+x1+' '+(y1-r)+' C '+(x1+25)+' '+(y1-30)+' '+(x1+25)+' '+(y1+30)+' '+x1+' '+(y1+r):'M '+x1+' '+y1+' Q '+((x1+x2)/2-bend)+' '+((y1+y2)/2)+' '+tx+' '+ty,endpoints:a===b?[[x1,y1-r],[x1,y1+r]]:[[x1,y1],[tx,ty]]}
 }
 function presentationState(seconds,period,stepCount,eventCount){
  const t=((seconds%period)+period)%period,u=t/period,turn=2*Math.PI*u;

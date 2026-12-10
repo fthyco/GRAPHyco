@@ -424,13 +424,13 @@ function draw(refresh=true){
 /* Canvas2D cinematic prototype. No independent measurement or graph extraction.
    Visual style is copied from the same SVG scene at each observation boundary.
    Geometry and event weights are shared. Scientific inspection remains SVG. */
-let cinemaBackend='svg',canvasSnapshot=null,canvasLast=null;
+let cinemaBackend='svg',canvasSnapshot=null,canvasLast=null,cinemaGL=null;
 function cinemaCanvas(){return document.getElementById('cinema-canvas')}
-function hideCinemaCanvas(){const c=cinemaCanvas();c.hidden=true;svg.style.visibility='';canvasSnapshot=null;canvasLast=null}
+function hideCinemaCanvas(){cinemaCanvas().hidden=true;$('cinema-webgl').hidden=true;svg.style.visibility='';canvasSnapshot=null;canvasLast=null}
 function setCinemaBackend(value){
- if(!['svg','canvas'].includes(value))throw Error('Unknown presentation backend');
+ if(!['svg','canvas','webgl'].includes(value))throw Error('Unknown presentation backend');
  cinemaBackend=value;canvasSnapshot=null;canvasLast=null;hideCinemaCanvas();
- $('cinema-backend').textContent=value==='canvas'?'Canvas 2D':'SVG';
+ $('cinema-backend').textContent=value==='canvas'?'Canvas 2D':value==='webgl'?'WebGL2 (experimental)':'SVG';
  if(document.documentElement.classList.contains('cinema'))seekCinema(cinemaTime,cinemaPeriod);
  return cinemaBackend;
 }
@@ -446,8 +446,8 @@ function snapshotCanvasScene(){
 function canvasDash(ctx,s){ctx.setLineDash(s&&s!=='none'?s.trim().split(/\s+/).map(Number):[])}
 function canvasInk(hex,alpha){const n=parseInt(hex.slice(1),16);return 'rgba('+((n>>16)&255)+','+((n>>8)&255)+','+(n&255)+','+alpha+')'}
 function paintCinemaCanvas(){
- const c=cinemaCanvas(),ctx=c.getContext('2d',{alpha:false});
- if(!ctx)throw Error('Canvas 2D unavailable');
+ const isGL=cinemaBackend==='webgl',c=isGL?$('cinema-webgl'):cinemaCanvas(),ctx=isGL?null:c.getContext('2d',{alpha:false});
+ if(isGL&&!cinemaGL)cinemaGL=new CinemaGL(c);if(!isGL&&!ctx)throw Error('Canvas 2D unavailable');
  syncFlowControls();W=viewportWidth();
  const d=graph(),row=step()||arch(),signature=JSON.stringify([stepIndex,$('flow-mode').value,$('flow-delta').value,$('flow-scale').value,layout.value,$('focus-mode').value,$('depth-start').value,document.documentElement.dataset.theme]);
  // Capture the same raw values and encodings from SVG only when state changes.
@@ -458,39 +458,39 @@ function paintCinemaCanvas(){
  }
  const r=canvasSnapshot,{P,Q}=projectScene(d,r.layout),weights=eventWeights(flowEvents()),active=new Set(flowEvents()[flowEventIndex]||[]),eventMode=weights!==null;
  const ratio=Math.min(2,window.devicePixelRatio||1),w=Math.max(1,Math.round(svg.clientWidth*ratio)),h=Math.max(1,Math.round(svg.clientHeight*ratio));
- if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+ if(isGL)cinemaGL.begin(w,h,W,H,r.paper);else{if(c.width!==w||c.height!==h){c.width=w;c.height=h}
  const scale=Math.min(w/W,h/H);
  ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.fillStyle=r.paper;ctx.fillRect(0,0,w,h);
- ctx.setTransform(scale,0,0,scale,(w-W*scale)/2,(h-H*scale)/2);ctx.lineCap='round';ctx.lineJoin='round';
+ ctx.setTransform(scale,0,0,scale,(w-W*scale)/2,(h-H*scale)/2);ctx.lineCap='round';ctx.lineJoin='round';}
  const geometries=r.edges.map(e=>curveGeometry(Q,e.a,e.b,r.layout==='Layered',r.nodes[e.b].radius));
- const paths=geometries.map(g=>new Path2D(g.path)),strength=new Float64Array(r.nodes.length),edgeState=[];
- for(let i=0;i<r.edges.length;i++){const e=r.edges[i];ctx.globalAlpha=e.baseOpacity;ctx.strokeStyle=e.baseStroke;ctx.lineWidth=e.baseWidth;canvasDash(ctx,e.baseDash);ctx.stroke(paths[i])}
+ const paths=isGL?null:geometries.map(g=>new Path2D(g.path)),strength=new Float64Array(r.nodes.length),edgeState=[];
+ for(let i=0;i<r.edges.length;i++){const e=r.edges[i];if(isGL)cinemaGL.ribbon(geometries[i],e.baseWidth,e.baseStroke,e.baseOpacity,e.baseDash,null);else{ctx.globalAlpha=e.baseOpacity;ctx.strokeStyle=e.baseStroke;ctx.lineWidth=e.baseWidth;canvasDash(ctx,e.baseDash);ctx.stroke(paths[i])}}
  for(let i=0;i<r.edges.length;i++){
   const e=r.edges[i],o=e.overlay,g=geometries[i],factor=eventFactor(weights,e.key);
   let opacity=null;
   if(o){
    opacity=o.full*factor;const z=o.strength*factor;strength[e.a]=Math.max(strength[e.a],z);strength[e.b]=Math.max(strength[e.b],z);
-   ctx.globalAlpha=opacity;ctx.lineWidth=o.width;canvasDash(ctx,o.dash);let stroke=r.ink;
+   if(isGL)cinemaGL.ribbon(g,o.width,r.ink,opacity,o.dash,o.direction);else{ctx.globalAlpha=opacity;ctx.lineWidth=o.width;canvasDash(ctx,o.dash);let stroke=r.ink;
    if(o.direction){const a=g.endpoints[o.direction==='backward'?1:0],b=g.endpoints[o.direction==='backward'?0:1];if(a[0]!==b[0]||a[1]!==b[1]){stroke=ctx.createLinearGradient(...a,...b);for(const [p,k] of [[0,.22],[.15,.29],[.35,.44],[.5,.62],[.65,.8],[.85,.96],[1,1]])stroke.addColorStop(p,canvasInk(r.ink,k))}}
-   ctx.strokeStyle=stroke;ctx.stroke(paths[i]);
+   ctx.strokeStyle=stroke;ctx.stroke(paths[i]);}
   }
   edgeState.push({key:e.key,available:e.available,value:e.value,path:g.path,endpoints:g.endpoints,opacity,width:o?.width??null,direction:o?.direction??null,saturated:o?.saturated??false,current:!!o&&eventMode&&active.has(e.key)});
  }
  const order=[...r.nodes.keys()].sort((a,b)=>P[a][2]-P[b][2]||a-b),nodeState=[];
  for(const i of order){
   const n=r.nodes[i],[x,y]=Q[i],z=strength[i],radius=n.radius*(1+.24*z),opacity=n.baseOpacity*(eventMode?.20+.80*Math.sqrt(z):1);
-  ctx.beginPath();
+  if(isGL)cinemaGL.glyph(n,x,y,radius,opacity,z);else{ctx.beginPath();
   if(n.shape==='circle')ctx.arc(x,y,radius,0,2*Math.PI);
   else if(n.shape==='rect'){const rounding=Math.min(1.2,n.radius*.38)*(1+.24*z);if(ctx.roundRect)ctx.roundRect(x-radius,y-radius,2*radius,2*radius,rounding);else ctx.rect(x-radius,y-radius,2*radius,2*radius)}
   else{const q=radius*1.2;ctx.moveTo(x,y-q);ctx.lineTo(x+q,y);ctx.lineTo(x,y+q);ctx.lineTo(x-q,y);ctx.closePath()}
-  ctx.globalAlpha=opacity*n.fillAlpha;ctx.fillStyle=n.fill;ctx.fill();ctx.globalAlpha=opacity;ctx.strokeStyle=n.stroke;ctx.lineWidth=(n.baseStroke+.44*z)*(1+.24*z);canvasDash(ctx,n.dash);ctx.stroke();
+  ctx.globalAlpha=opacity*n.fillAlpha;ctx.fillStyle=n.fill;ctx.fill();ctx.globalAlpha=opacity;ctx.strokeStyle=n.stroke;ctx.lineWidth=(n.baseStroke+.44*z)*(1+.24*z);canvasDash(ctx,n.dash);ctx.stroke();}
   nodeState.push({id:n.id,shape:n.shape,x,y,metric:n.metric,emphasis:z});
  }
- ctx.globalAlpha=1;ctx.setLineDash([]);c.hidden=false;svg.style.visibility='hidden';
+ if(isGL)cinemaGL.finish();else{ctx.globalAlpha=1;ctx.setLineDash([])}c.hidden=false;svg.style.visibility='hidden';
  canvasLast={edges:edgeState,nodes:nodeState,mode:r.mode,delta:r.delta,domain:r.mode==='structure'?null:flowDomain(r.mode,r.delta)};
  return true;
 }
-function cinemaSurface(){return !cinemaCanvas().hidden?'#cinema-canvas':'#atlas'}
+function cinemaSurface(){return !$('cinema-webgl').hidden?'#cinema-webgl':!cinemaCanvas().hidden?'#cinema-canvas':'#atlas'}
 function cinemaEvidence(){return canvasLast}
 
 let cinemaFrame=null,cinemaOrigin=null,cinemaTime=0,cinemaPeriod=16,cinemaSnapshot=null;
@@ -511,7 +511,7 @@ function seekCinema(seconds,period=16){
  // Incomparable deltas have no event playback. Only actual recorded groups.
  if(events.length){$('flow-scope').value='sweep';flowEventIndex=p.event}else{$('flow-scope').value='all';flowEventIndex=0}
  yaw=p.yaw;pitch=p.pitch;zoom=p.zoom;panX=0;panY=0;
- if(cinemaBackend==='canvas'&&document.documentElement.classList.contains('cinema')){try{if(!paintCinemaCanvas())draw(false)}catch(e){console.warn('Canvas presentation fallback',e);cinemaBackend='svg';$('cinema-backend').textContent='SVG';hideCinemaCanvas();draw(false)}}else{hideCinemaCanvas();draw(false)}
+ if(cinemaBackend!=='svg'&&document.documentElement.classList.contains('cinema')){try{if(!paintCinemaCanvas())draw(false)}catch(e){console.warn('Canvas presentation fallback',e);cinemaBackend='svg';$('cinema-backend').textContent='SVG';hideCinemaCanvas();draw(false)}}else{hideCinemaCanvas();draw(false)}
  return {time:seconds,observation:step()?.step??null,event:events.length?flowEventIndex:null,events:events.length,yaw,pitch,zoom,mode:$('flow-mode').value}
 }
 function cinemaPlay(){
@@ -520,7 +520,7 @@ function cinemaPlay(){
  const tick=now=>{if(cinemaOrigin===null)cinemaOrigin=now-cinemaTime*1000;seekCinema((now-cinemaOrigin)/1000,cinemaPeriod);cinemaFrame=requestAnimationFrame(tick)};
  $('cinema-play').textContent='Pause';cinemaFrame=requestAnimationFrame(tick)
 }
-$('cinema').onclick=()=>setCinema(true);$('cinema-exit').onclick=()=>setCinema(false);$('cinema-play').onclick=cinemaPlay;$('cinema-backend').onclick=()=>setCinemaBackend(cinemaBackend==='svg'?'canvas':'svg');cinemaCanvas().addEventListener('pointerdown',()=>{cinemaStop();setCinemaBackend('svg')});
+$('cinema').onclick=()=>setCinema(true);$('cinema-exit').onclick=()=>setCinema(false);$('cinema-play').onclick=cinemaPlay;$('cinema-backend').onclick=()=>setCinemaBackend(cinemaBackend==='svg'?'canvas':cinemaBackend==='canvas'?'webgl':'svg');for(const c of [cinemaCanvas(),$('cinema-webgl')])c.addEventListener('pointerdown',()=>{cinemaStop();setCinemaBackend('svg')});$('cinema-webgl').addEventListener('webglcontextlost',e=>{e.preventDefault();cinemaGL=null;cinemaStop();setCinemaBackend('svg')});
 
 function reset(){cinemaStop();stopFlow();flowEventIndex=0;selectedEdgeKey=null;yaw=.23;pitch=.08;zoom=1;panX=0;panY=0;selected=-1;$('node-search').value='';$('search-results').replaceChildren();$('focus-mode').value='all';$('depth-control').hidden=true;$('depth-start').value=0;openPanel(false);draw()}
 model.onchange=()=>{stop();stopFlow();$('flow-delta').value='absolute';$('flow-scope').value='all';stepIndex=0;stepUI();reset()};layout.onchange=()=>draw(false);$('node-search').oninput=searchNodes;$('focus-mode').onchange=()=>{$('depth-control').hidden=$('focus-mode').value!=='depth';draw(false)};$('depth-start').oninput=()=>draw(false);

@@ -69,7 +69,7 @@ class Renderer:
         """
         html = self._read("visualizer.html")
         css = self._read("visualizer.css")
-        js = self._read("scene_math.js") + "\n" + self._read("visualizer.js")
+        js = self._read("scene_math.js") + "\n" + self._read("cinema_gl.js") + "\n" + self._read("visualizer.js")
 
         # Inline CSS: replace placeholder with <style> block and remove external link
         html = html.replace(
@@ -84,6 +84,7 @@ class Renderer:
             f"<script>\n{js}\n</script>",
         )
         html = html.replace('<script src="scene_math.js"></script>\n', "")
+        html = html.replace('<script src="cinema_gl.js"></script>\n', "")
         html = html.replace('<script src="visualizer.js"></script>\n', "")
 
         # The embedding is inside a <script type="application/json"> tag.
