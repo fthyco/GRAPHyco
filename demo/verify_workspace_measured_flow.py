@@ -114,6 +114,37 @@ def main():
             assert inspect_values()[key]["value"]==r["forward_rms"],key
         page.set_viewport_size({"width":1440,"height":900})
         page.wait_for_function("()=>viewportWidth()===W")
+        # V1: independent order-statistic oracle, raw values preserved, stable domain.
+        page.select_option("#flow-mode","backward");seek(1)
+        actual_before=inspect_values()
+        page.click("#info") if page.locator("#panel").is_hidden() else None
+        positive=sorted(abs(r["backward_rms"]) for row in rows for r in row["edge_flow"].values() if r["backward_rms"] is not None and r["backward_rms"]!=0)
+        q=lambda p:positive[math.floor((len(positive)-1)*p)]
+        contrast={}
+        for scale in ("robust","full"):
+            page.select_option("#flow-scale",scale)
+            d=page.evaluate("()=>cartography.flowDomain('backward','absolute')")
+            cap=q(.98) if scale=="robust" else q(1)
+            assert d["cap"]==cap and d["max"]==q(1) and d["k"]==q(.1)
+            assert d["positiveCount"]==len(positive)
+            assert d["clippedCount"]==sum(v>cap for v in positive)
+            assert math.isclose(d["clippedFraction"],sum(v>cap for v in positive)/len(positive))
+            assert inspect_values()==actual_before
+            visual=page.locator("[data-flow-edge]").evaluate_all("""es=>es.map(e=>({value:Number(e.dataset.flowValue),alpha:Number(e.dataset.fullOpacity),width:Number(e.getAttribute('stroke-width')),saturated:e.dataset.visualSaturated==='true'}))""")
+            visual.sort(key=lambda r:abs(r["value"]))
+            assert visual
+            for r in visual:assert r["saturated"]==(abs(r["value"])>cap)
+            assert all(a["alpha"]<=b["alpha"]+1e-12 and a["width"]<=b["width"]+1e-12 for a,b in zip(visual,visual[1:]))
+            if abs(visual[0]["value"])<min(abs(visual[-1]["value"]),cap):
+                assert visual[-1]["alpha"]>visual[0]["alpha"] and visual[-1]["width"]>visual[0]["width"]
+            contrast[scale]={"domain":d,"lowest":visual[0],"highest":visual[-1],"eligible_current":len(visual)}
+            seek(0);assert page.evaluate("()=>cartography.flowDomain('backward','absolute')")==d
+            seek(1);assert inspect_values()==actual_before
+        assert page.evaluate("""()=>{const fixtures=[[],[0,0],[1],[Number.MIN_VALUE,1e-100,1,1e100,Number.MAX_VALUE],[1,1,1]];return fixtures.every(xs=>['robust','full'].every(s=>{const d=buildFlowDomain(xs,s),vs=[0,...xs].sort((a,b)=>a-b).map(v=>flowFraction(v,d));return vs.every((v,i)=>Number.isFinite(v)&&v>=0&&v<=1&&(i===0||v>=vs[i-1]))&&flowFraction(null,d)===0&&flowFraction(Infinity,d)===0&&(d.cap===0||flowFraction(d.cap,d)===1)}))}""")
+        page.select_option("#flow-scale","robust")
+        page.click("#close")
+        page.screenshot(path=str(out/"v1-contrast.png"))
+        (out/"v1-contrast.json").write_text(json.dumps(contrast,indent=2))
         # Real missing/zero edge values and null aggregate shape must not crash.
         page.select_option("#flow-mode","backward");seek(0);page.locator("[data-edge]").first.dispatch_event("click")
         assert "Measured shape" in page.locator("#inspect").inner_text()

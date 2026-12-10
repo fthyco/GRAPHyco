@@ -55,22 +55,29 @@ function flowValue(key,mode,comparison='absolute',index=stepIndex){
  if(v===null||comparison==='absolute')return v;
  const baseline=t[comparison==='first'?0:Math.max(0,index-1)];
  if(!sameComparison(row,baseline,key,mode))return null;
- const base=flowRaw(baseline,key,mode);return base===null?null:v-base
+ const base=flowRaw(baseline,key,mode);return base===null?null:finite(v-base)
 }
-function flowDomain(mode,comparison){
- const key=graph().name+'|'+mode+'|'+comparison;
+// Domains are fixed for the loaded observation series, not the current view.
+function buildFlowDomain(positive,scale){
+ const p=positive.filter(x=>Number.isFinite(x)&&x>0).sort((a,b)=>a-b);
+ const q=f=>p[Math.max(0,Math.floor((p.length-1)*f))]||0,max=q(1),cap=scale==='full'?max:q(.98),k=q(.1)||1;
+ const clipped=p.filter(v=>v>cap).length;
+ return {max,cap,k,scale,positiveCount:p.length,clippedCount:clipped,clippedFraction:p.length?clipped/p.length:0};
+}
+function flowDomain(mode,comparison,scale=$('flow-scale').value){
+ const key=JSON.stringify([graph().name,mode,comparison,scale]);
  if(flowDomains.has(key))return flowDomains.get(key);
  const positive=[],t=flowSeries();
  for(let i=0;i<t.length;i++){
   const row=t[i],keys=Object.keys(row.edge_flow||row.edges||{});
-  for(const edge of keys){const v=flowValue(edge,mode,comparison,i);if(v!==null&&Math.abs(v)>0)positive.push(Math.abs(v))}
+  for(const edge of keys){const v=flowValue(edge,mode,comparison,i);if(v!==null&&Number.isFinite(v)&&Math.abs(v)>0)positive.push(Math.abs(v))}
  }
- positive.sort((a,b)=>a-b);const q=p=>positive[Math.max(0,Math.floor((positive.length-1)*p))]||0;const d={max:q(1),cap:q(.98),k:q(.1)||1};flowDomains.set(key,d);return d
+ const d=buildFlowDomain(positive,scale);flowDomains.set(key,d);return d
 }
 function flowFraction(v,d){
- if(!d.cap||v===null||v===0)return 0;
+ if(!d.cap||v===null||!Number.isFinite(v)||v===0)return 0;
  const logRatio=x=>{const t=x/d.k;return Number.isFinite(t)?Math.log1p(t):Math.log(x)-Math.log(d.k)};
- return Math.pow(Math.min(1,logRatio(Math.abs(v))/logRatio(d.cap)),1.45)
+ return Math.pow(Math.max(0,Math.min(1,logRatio(Math.abs(v))/logRatio(d.cap))),1.45)
 }
 function eventWeights(events){
  const scope=$('flow-scope').value;if(scope==='all'||!events.length)return null;
@@ -101,7 +108,7 @@ function updateFlowUI(){
  const mode=$('flow-mode').value,delta=$('flow-delta').value,events=flowEvents(),eventMode=$('flow-scope').value!=='all'&&events.length>0;
  const status=$('flow-status');status.hidden=mode==='structure';if(mode==='structure')return;
  const d=flowDomain(mode,delta),kind=flowKind(step()||arch()),observed=svg.querySelectorAll('[data-flow-available="true"]').length,all=graph().edges.length;
- status.textContent=(kind==='replay'?'Isolated diagnostic replay':kind==='archived'?'Archived paired diagnostic / training observations':'Legacy backward-only telemetry')+' · '+observed+'/'+all+' observed · fixed q98 cap '+Number(d.cap.toPrecision(4))+' (max '+Number(d.max.toPrecision(4))+')'+(delta==='absolute'?' · dashed base: unavailable':' · signed delta: solid +, dashed −; incomparable: unavailable')+(eventMode?' · '+($('flow-scope').value==='sweep'?'recorded sweep':'event')+' '+(flowEventIndex+1)+'/'+events.length+' (order only)':'');
+ status.textContent=(kind==='replay'?'Isolated diagnostic replay':kind==='archived'?'Archived paired diagnostic / training observations':'Legacy backward-only telemetry')+' · '+observed+'/'+all+' observed · fixed '+(d.scale==='full'?'full max':'q98 cap')+' '+Number(d.cap.toPrecision(4))+' (max '+Number(d.max.toPrecision(4))+') · '+d.clippedCount+'/'+d.positiveCount+' positive series values saturated above cap'+(delta==='absolute'?' · dashed base: unavailable':' · signed delta: solid +, dashed −; incomparable: unavailable')+(eventMode?' · '+($('flow-scope').value==='sweep'?'recorded sweep':'event')+' '+(flowEventIndex+1)+'/'+events.length+' (order only)':'');
 }
 function renderFlow(d,base,overlay,defs,focusNodes,edgeGeometry,retained){
  const mode=$('flow-mode').value,delta=$('flow-delta').value;
@@ -129,7 +136,7 @@ function renderFlow(d,base,overlay,defs,focusNodes,edgeGeometry,retained){
    stroke='url(#'+id+')'
   }
   if(!el){el=element('path',{d:path.getAttribute('d'),fill:'none','stroke-linecap':'round','stroke-linejoin':'round','data-flow-edge':key,'data-source-index':a,'data-target-index':b,'pointer-events':'none'},overlay);rows[i]=el}else if(!el.parentNode)overlay.append(el);
-  for(const [k,val] of Object.entries({stroke,'stroke-width':.28+(d.nodes.length>250?2.0:2.65)*z,'stroke-dasharray':v<0?'5 2':'none',opacity,'data-flow-value':v,'data-current':String(eventMode&&active.has(key)),'data-full-opacity':full,'data-strength':z*(inside?1:.045)}))el.setAttribute(k,String(val));
+  for(const [k,val] of Object.entries({stroke,'stroke-width':.28+(d.nodes.length>250?2.0:2.65)*z,'stroke-dasharray':v<0?'5 2':'none',opacity,'data-flow-value':v,'data-current':String(eventMode&&active.has(key)),'data-full-opacity':full,'data-strength':z*(inside?1:.045),'data-visual-saturated':String(Math.abs(v)>domain.cap)}))el.setAttribute(k,String(val));
  }
  return {strength,eventMode};
 }
@@ -317,6 +324,7 @@ function inspectEdge(i,redraw=true){
  const dyn=scopedEvaluation('dynamic');addValue(info,'Attenuation ('+dyn.scope+')',lookup(dyn.value.attenuation??(row?.dynamic_evaluation?null:arch().attenuation),k)??null);
  const measured=lookup((row||arch()).edge_flow,k);
  for(const m of ['forward','backward','contribution'])addValue(info,m+' RMS',flowRaw(row||arch(),k,m));
+ if($('flow-mode').value!=='structure'){const mode=$('flow-mode').value,delta=$('flow-delta').value,d=flowDomain(mode,delta),v=flowValue(k,mode,delta);addValue(info,'Visual scale',d.scale==='full'?'Fixed full maximum':'Fixed q98 contrast');addValue(info,'Visual cap',d.cap);addValue(info,'Above visual cap',v===null?null:Math.abs(v)>d.cap)}
  addValue(info,'Capture mode',flowKind(row||arch()));addValue(info,'Measured shape',measured?.shape??null);addValue(info,'Measured status',measured?.status??null);addValue(info,'Aggregation',measured?.aggregation??null);
  if($('flow-mode').value!=='structure'&&$('flow-delta').value!=='absolute')addValue(info,'Signed difference',flowValue(k,$('flow-mode').value,$('flow-delta').value));
  const ports=(row||arch()).edge_ports;addValue(info,'Port records',measured?.port_ids?.map(id=>lookup(ports,id))??null);
@@ -416,6 +424,7 @@ model.onchange=()=>{stop();stopFlow();$('flow-delta').value='absolute';$('flow-s
 $('metric').onchange=()=>{draw(false);if(selected>=0)inspectNode(selected)};
 $('flow-mode').onchange=()=>{stop();stopFlow();flowEventIndex=0;$('flow-delta').value='absolute';$('flow-scope').value='all';$('metric').value=$('flow-mode').value==='forward'?'activation':$('flow-mode').value==='backward'?'gradient':'structure';draw(false)};
 $('flow-delta').onchange=()=>{stopFlow();$('flow-scope').value='all';flowEventIndex=0;draw(false)};
+$('flow-scale').onchange=()=>{draw(false);if(selectedEdgeKey){const d=graph(),idx=d.edges.findIndex(([a,b])=>d.nodes[a]+'->'+d.nodes[b]===selectedEdgeKey);if(idx>=0)inspectEdge(idx,false)}};
 $('flow-scope').onchange=()=>{stop();stopFlow();paintFlowEvents()};
 $('flow-event').oninput=()=>{stop();stopFlow();flowEventIndex=Number($('flow-event').value);paintFlowEvents()};
 $('flow-play').onclick=()=>{if(flowTimer!==null){stopFlow();return}stop();const events=flowEvents();if(!events.length)return;if($('flow-scope').value==='all')$('flow-scope').value='sweep';if(flowEventIndex>=events.length-1)flowEventIndex=0;paintFlowEvents();$('flow-play').textContent='Ⅱ Event';flowTimer=setInterval(()=>{if(flowEventIndex>=events.length-1){stopFlow();return}flowEventIndex++;paintFlowEvents()},Math.max(70,Math.min(300,Math.round(16000/events.length))))};
@@ -426,7 +435,7 @@ $('load').onclick=()=>$('json-input').click();$('json-input').onchange=async()=>
 window.injectLiveTelemetry=(stepNum,loss,nodeRecords,summary)=>{
  const name=keys[+model.value];if(name===undefined)return;
  if(!DATA.step_trajectories)DATA.step_trajectories=Object.create(null);
- if(!liveStarted.has(name)){Object.defineProperty(DATA.step_trajectories,name,{value:[],writable:true,enumerable:true,configurable:true});liveStarted.add(name);stepIndex=0}
+ if(!liveStarted.has(name)){flowDomains.clear();Object.defineProperty(DATA.step_trajectories,name,{value:[],writable:true,enumerable:true,configurable:true});liveStarted.add(name);stepIndex=0}
  const t=trajectory(),atEnd=stepIndex>=t.length-1;
  const next={step:stepNum,loss:finite(loss),nodes:object(nodeRecords)};
  if(t.length&&t[t.length-1].step===stepNum)t[t.length-1]=next;else t.push(next);
