@@ -1,13 +1,6 @@
 name: GRAPHyco production visualizer integration
+# Kept for manual diagnostics; unified integration workflow owns push CI.
 on:
-  push:
-    branches: [visualizer-next]
-    paths:
-      - '.github/workflows/visualizer-next.yml'
-      - 'src/graphyco/**'
-      - 'tests/**'
-      - 'pyproject.toml'
-      - 'demo/verify_production_visualizer.py'
   workflow_dispatch:
 concurrency:
   group: production-visualizer-next
