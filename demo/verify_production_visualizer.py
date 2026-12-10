@@ -82,7 +82,7 @@ def main():
         page.goto((out / "atlas.html").as_uri())
         for i, (_, a) in enumerate(atlas["architectures"].items()):
             page.select_option("#model", str(i))
-            for mode in ("Layered", "Force-directed", "Hybrid"):
+            for mode in ("Layered", "Force-directed", "Hybrid", "Radial Atlas"):
                 page.select_option("#layout", mode)
                 actual = page.evaluate("""()=>{const d=cartography.graph(),m=document.querySelector('#layout').value;return {nodes:[...document.querySelectorAll('[data-node]')].map(x=>x.dataset.node).sort(),edges:[...document.querySelectorAll('[data-edge]')].map(x=>[x.dataset.source,x.dataset.target]),finite:cartography.positions(d,m).every(p=>p.every(Number.isFinite)),repeat:JSON.stringify(cartography.positions(d,m))===JSON.stringify(cartography.positions(d,m))}}""")
                 assert actual["nodes"] == sorted(a["static_graph"]["nodes"])
@@ -107,7 +107,7 @@ def main():
         page.wait_for_function("cartography.graph().name === 'Actual model'")
         assert not errors, errors
         browser.close()
-    (out / "integration.json").write_text(json.dumps({"graph_views": 75, "theme_views": 150, "actual_model_playback": True, "missing_zero_contract": True, "cycle_and_step_topology": True, "live_injection": True, "json_import": True, "cursor_zoom": True}, indent=2))
+    (out / "integration.json").write_text(json.dumps({"graph_views": 100, "theme_views": 200, "actual_model_playback": True, "missing_zero_contract": True, "cycle_and_step_topology": True, "live_injection": True, "json_import": True, "cursor_zoom": True}, indent=2))
     print("Integrated browser gates passed")
 
 
