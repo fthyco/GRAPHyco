@@ -73,11 +73,13 @@ class VisualizerDesktopApp(QMainWindow):
         self.diagnostics = diagnostics
         self.query_engine: Optional[QueryEngine] = None
         self._renderer = Renderer()
+        self._live_graph_enabled = False
 
         # Auto-build graph flow for live training if dummy_input is provided
         if data is None and diagnostics is not None and getattr(diagnostics, "dummy_input", None) is not None:
             from .query import QueryEngine
             data = QueryEngine(diagnostics.model, inputs=diagnostics.dummy_input, steps=1)
+            self._live_graph_enabled = True
 
         if data is not None:
             self.load_data(data)
@@ -99,6 +101,8 @@ class VisualizerDesktopApp(QMainWindow):
 
     def load_data(self, data: Union[str, Dict[str, Any], QueryEngine]) -> None:
         """Loads or updates benchmark data in the application."""
+        if hasattr(self, "web_view"):
+            self._live_graph_enabled = False
         if isinstance(data, QueryEngine):
             self.query_engine = data
         else:
@@ -124,7 +128,7 @@ class VisualizerDesktopApp(QMainWindow):
         # Live diagnostics are module-level hook observations, not FX call-site
         # observations. Use exact registered paths, never guessed FX identifiers.
         self._live_graph_ids = {}
-        if self.diagnostics is not None and self.query_engine is not None:
+        if self._live_graph_enabled and self.diagnostics is not None and self.query_engine is not None:
             from ..bridge.torch_bridge import module_to_graph
 
             model = self.diagnostics.model
@@ -491,7 +495,7 @@ class VisualizerDesktopApp(QMainWindow):
             self.alert_feed.setPlainText("\n".join(lines))
 
         # ── Push live telemetry to Graph Flow renderer ──
-        if self.web_view is not None and self.web_view.page():
+        if self._live_graph_enabled and self.web_view is not None and self.web_view.page():
             node_records = {}
             grads = snapshot.get("observed_gradient_rms", {})
             acts = snapshot.get("observed_activation_rms", {})
@@ -651,8 +655,12 @@ def visualize_inline(target: Any = None, inputs: Optional[torch.Tensor] = None, 
     from .renderer import Renderer
     html = Renderer().assemble(data)
     try:
+        from html import escape
         from IPython.display import HTML, display
-        display(HTML(html))
+        # Isolate IDs, CSS and scripts when multiple reports share a notebook.
+        display(HTML('<iframe sandbox="allow-scripts allow-downloads" '
+                     'style="width:100%;height:760px;border:0" srcdoc="'
+                     + escape(html, quote=True) + '"></iframe>'))
     except ImportError:
         print("IPython is not available. Use visualize() for desktop app.")
 
