@@ -39,7 +39,7 @@ except ImportError:
     HAS_WEBENGINE = False
 
 from .diagnostics import GradientHealthStatus, LiveTrainingDiagnostics
-from .renderer import Renderer
+from .renderer import Renderer, _json_safe
 
 
 if HAS_WEBENGINE:
@@ -121,6 +121,25 @@ class VisualizerDesktopApp(QMainWindow):
             return
 
         data_dict = self.query_engine.data if self.query_engine else {}
+        # Live diagnostics are module-level hook observations, not FX call-site
+        # observations. Use exact registered paths, never guessed FX identifiers.
+        self._live_graph_ids = {}
+        if self.diagnostics is not None and self.query_engine is not None:
+            from ..bridge.torch_bridge import module_to_graph
+
+            model = self.diagnostics.model
+            graph = module_to_graph(model)
+            self._live_graph_ids = {
+                path: node.id
+                for path, _ in model.named_modules()
+                for node in graph.nodes.values()
+                if node.name == (path or "root")
+            }
+            name = type(model).__name__
+            data_dict = {
+                "architectures": {name: {"static_graph": graph.to_dict(), "summary": {}, "nodes": {}}},
+                "step_trajectories": {name: []},
+            }
         html_content = self._renderer.assemble(data_dict)
         # All required JS/CSS/data are already embedded. Avoid a file://
         # base URL, which would grant additional local-file origin privileges.
@@ -474,32 +493,36 @@ class VisualizerDesktopApp(QMainWindow):
         # ── Push live telemetry to Graph Flow renderer ──
         if self.web_view is not None and self.web_view.page():
             node_records = {}
-            for name, stats in layers.items():
-                fx_name = name.replace(".", "_")
-                grad = stats.get("latest_grad_rms", 0.0)
-                act = stats.get("latest_act_rms", 0.0)
-                rec = {
-                    "grad_rms": grad,
-                    "act_rms": act,
-                    "ratio_grad_act": grad / (act + 1e-8),
+            grads = snapshot.get("observed_gradient_rms", {})
+            acts = snapshot.get("observed_activation_rms", {})
+            ids = getattr(self, "_live_graph_ids", {})
+            for name in sorted(set(grads) | set(acts)):
+                nid = ids.get(name)
+                if nid is None:
+                    continue
+                grad, act = grads.get(name), acts.get(name)
+                ratio = grad / act if grad is not None and act is not None and act > 0 else None
+                node_records[nid] = {
+                    "grad_rms": grad, "act_rms": act, "ratio_grad_act": ratio,
                     "param_grad_rms": None,
+                    "observed": {
+                        "grad_rms": grad is not None, "act_rms": act is not None,
+                        "ratio_grad_act": ratio is not None, "param_grad_rms": False,
+                    },
                 }
-                node_records[fx_name] = rec
-                if fx_name and fx_name[0].isdigit():
-                    node_records[f"_{fx_name}"] = rec
 
             live_summary = {
                 "grad_bottleneck_gmax": gmax,
                 "bottleneck_node": bneck or "-",
             }
 
-            loss_js = f"{loss:.6f}" if loss is not None else "null"
+            loss_js = json.dumps(_json_safe(loss), allow_nan=False)
             js_cmd = (
                 f"if (typeof window.injectLiveTelemetry === 'function') {{"
                 f"window.injectLiveTelemetry("
                 f"{step}, {loss_js}, "
-                f"{json.dumps(node_records)}, "
-                f"{json.dumps(live_summary)});"
+                f"{json.dumps(_json_safe(node_records), allow_nan=False)}, "
+                f"{json.dumps(_json_safe(live_summary), allow_nan=False)});"
                 f"}}"
             )
             self.web_view.page().runJavaScript(js_cmd)
