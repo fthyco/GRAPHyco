@@ -9,7 +9,7 @@ def stats(x):
     y=sorted(x)
     return {"samples":len(y),"median":statistics.median(y),"p95":y[math.ceil(.95*len(y))-1],"p99":y[math.ceil(.99*len(y))-1]}
 
-def timing(page,backend,seconds=6):
+def timing(page,backend,seconds=10):
     raw=page.evaluate("""({backend,seconds})=>new Promise(resolve=>{
       const intervals=[],work=[];let start,last;
       function tick(now){if(start===undefined){start=last=now}else{intervals.push(now-last);last=now}
@@ -65,6 +65,13 @@ def main():
                 info=page.evaluate("""()=>{const gl=document.querySelector('#cinema-webgl').getContext('webgl2'),d=gl.getExtension('WEBGL_debug_renderer_info');return {version:gl.getParameter(gl.VERSION),vendor:gl.getParameter(gl.VENDOR),renderer:gl.getParameter(gl.RENDERER),unmasked:d?gl.getParameter(d.UNMASKED_RENDERER_WEBGL):null,error:gl.getError()}}""")
                 assert info["error"]==0,info
                 result["webgl_context"]=info
+                stats0=page.evaluate("()=>cinemaGL.diagnostics()")
+                assert stats0["backend"]=="instanced-shader" and stats0["curve_vertices"]==70,stats0
+                expected_counts=page.evaluate("""()=>{const e=cartography.cinemaEvidence();return {edges:e.edges.length+e.edges.filter(x=>x.width!==null).length,nodes:e.nodes.length}}""")
+                assert stats0["edge_instances"]==expected_counts["edges"] and stats0["node_instances"]==expected_counts["nodes"],(stats0,expected_counts)
+                assert stats0["uploaded_bytes"]==64*(expected_counts["edges"]+expected_counts["nodes"]),stats0
+                result["webgl_submission"]=stats0
+                checkpoint("instanced submission verified")
             page.evaluate("()=>cartography.seekCinema(3.25)")
             checkpoint(backend+" first raster capture")
             image=capture(page,backend,expected)
