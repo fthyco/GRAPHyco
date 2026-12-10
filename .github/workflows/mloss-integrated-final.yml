@@ -1,0 +1,772 @@
+name: MLOSS final integrated verification
+on:
+  push:
+    branches: [mloss]
+    paths:
+      - '.github/workflows/mloss-integrated-final.yml'
+  workflow_dispatch:
+    inputs:
+      physical_cuda:
+        description: 'Run single-GPU gates only if a labeled runner is available'
+        type: boolean
+        default: false
+      physical_nccl:
+        description: 'Run NCCL gates only if a labeled multi-GPU runner is available'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: mloss-integrated-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  trained-use-cases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          mkdir -p evidence/trained
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . 'scikit-learn==1.6.1'
+          python -m pip freeze > evidence/trained/dependencies.txt
+      - run: |
+          set -o pipefail
+          python experiments/mloss/final/trained_digits.py evidence/trained/results.json 2>&1 | tee evidence/trained/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-trained
+          path: evidence/trained
+          if-no-files-found: error
+  specialized:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [torchlens, comgra, ddp]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install isolated comparator
+        env:
+          TOOL: ${{ matrix.tool }}
+        run: |
+          mkdir -p evidence/specialized
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e .
+          case "$TOOL" in
+            torchlens) python -m pip install 'torchlens==2.20.0' Pillow networkx ;;
+            comgra) python -m pip install 'git+https://github.com/FlorianDietz/comgra.git@a85c9881482643e22578c92dbe7849220c83fdea' ;;
+            ddp) python -m pip install 'git+https://github.com/pnnl/DeepDataProfiler.git@b08be1ead28e44befa5aaf71c6ea167a80d09c0a' ;;
+          esac
+          python -m pip freeze > evidence/specialized/dependencies.txt
+          python -m pip check
+      - name: Run capability comparison
+        env:
+          TOOL: ${{ matrix.tool }}
+        run: |
+          set -o pipefail
+          if [ "$TOOL" = torchlens ]; then
+            python experiments/mloss/benchmarks/specialized/torchlens_forward.py evidence/specialized/report.json 2>&1 | tee evidence/specialized/run.log
+          else
+            python experiments/mloss/final/specialized.py "$TOOL" evidence/specialized/report.json 2>&1 | tee evidence/specialized/run.log
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-specialized-${{ matrix.tool }}
+          path: evidence/specialized
+          if-no-files-found: warn
+  scalability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [graph, resnet50, transformer8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          mkdir -p evidence/scaling
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e .
+          python -m pip freeze > evidence/scaling/dependencies.txt
+          lscpu > evidence/scaling/runner.txt
+      - env:
+          CASE: ${{ matrix.case }}
+        run: |
+          set -o pipefail
+          case "$CASE" in
+            graph) python benchmarks/graph_scaling.py --sizes 32 128 512 2048 --repetitions 5 --output evidence/scaling/report.json ;;
+            resnet50) python benchmarks/large_model_stress.py --family resnet50 --steps 32 --output evidence/scaling/report.json ;;
+            transformer8) python benchmarks/large_model_stress.py --family transformer8 --steps 64 --output evidence/scaling/report.json ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-scaling-${{ matrix.case }}
+          path: evidence/scaling
+          if-no-files-found: warn
+  release-readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          mkdir -p evidence/release
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[dev]' pytest-cov twine ruff==0.14.6 bandit==1.9.2
+          python -m pip check
+          python -m pip freeze > evidence/release/dependencies.txt
+      - name: Regression, coverage and static audit
+        run: |
+          set -o pipefail
+          python -m compileall -q src tests experiments/mloss/final
+          python -m pytest -ra --cov=graphyco --cov-branch --cov-report=json:evidence/release/coverage.json 2>&1 | tee evidence/release/tests.log
+          python - <<'PY'
+          import json
+          d=json.load(open('evidence/release/coverage.json'))
+          core=[v['summary'] for k,v in d['files'].items() if any('/graphyco/'+x+'/' in '/'+k for x in ('core','bridge','observer'))]
+          assert core
+          for label,hit,total,target in [('line','covered_lines','num_statements',.95),('branch','covered_branches','num_branches',.90)]:
+              a,b=sum(x[hit] for x in core),sum(x[total] for x in core)
+              print(label,a,b,100*a/b)
+              assert b and a/b>=target
+          PY
+          ruff check --select E4,E7,E9,F src tests benchmarks
+          bandit -r src/graphyco -ll -ii -f json -o evidence/release/bandit.json
+      - name: Build and check package
+        run: |
+          python -m build
+          python -m twine check dist/*
+          sha256sum dist/* > evidence/release/distribution-sha256.txt
+          cp dist/* evidence/release/
+      - name: Exercise installed distributions and quickstart
+        run: |
+          for kind in wheel sdist; do
+            python -m venv --system-site-packages "/tmp/mloss-$kind"
+            if [ "$kind" = wheel ]; then package=$(realpath dist/*.whl); else package=$(realpath dist/*.tar.gz); fi
+            "/tmp/mloss-$kind/bin/python" -m pip install --no-deps --force-reinstall "$package"
+            cp experiments/mloss/final/quickstart.py "/tmp/mloss-quickstart.py"
+            (cd /tmp && "/tmp/mloss-$kind/bin/python" -c 'import graphyco; assert "site-packages" in graphyco.__file__, graphyco.__file__' && "/tmp/mloss-$kind/bin/python" /tmp/mloss-quickstart.py && "/tmp/mloss-$kind/bin/graphyco" --model resnet --steps 1 --query summary > "/tmp/mloss-$kind-cli.json")
+            "/tmp/mloss-$kind/bin/python" - <<'PY'
+          from importlib.resources import files
+          assets=files('graphyco.visualizer').joinpath('static')
+          for name in ('visualizer.html','visualizer.css','visualizer.js'):
+              assert assets.joinpath(name).is_file(), name
+          PY
+            python -m json.tool "/tmp/mloss-$kind-cli.json" >/dev/null
+            cp "/tmp/mloss-$kind-cli.json" evidence/release/
+          done
+      - name: Documentation relative links
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          docs=[Path(x) for x in ('README.md','usage/README.md','docs/MLOSS_QUICKSTART.md','experiments/mloss/final/RELATED_TOOLS.md','experiments/mloss/final/PAPER_OUTLINE.md')]
+          errors=[]
+          for doc in docs:
+              for link in re.findall(r'\]\(([^)]+)\)',doc.read_text()):
+                  if '://' in link or link.startswith('#'): continue
+                  target=link.split('#')[0]
+                  if target and not (doc.parent/target).exists(): errors.append((str(doc),target))
+          assert not errors, errors
+          print('Selected documentation links passed')
+          PY
+          cp docs/MLOSS_QUICKSTART.md evidence/release/
+          cp experiments/mloss/final/{RELATED_TOOLS,PAPER_OUTLINE,PROTOCOL}.md evidence/release/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-release-readiness
+          path: evidence/release
+          if-no-files-found: warn
+  full-package-coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libxcb-cursor0 libegl1 libgl1 libopengl0 libxkbcommon-x11-0
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[gui,dev]' pytest-cov 'ruff==0.14.6'
+          python -m pip check
+          python -m pip freeze > evidence/dependencies.txt
+          git rev-parse HEAD > evidence/sha.txt
+      - name: Static quality preflight
+        run: ruff check --select E4,E7,E9,F src tests examples
+      - name: Full suite with actual Qt coverage
+        run: |
+          set -o pipefail
+          xvfb-run -a python -m pytest -ra --cov=graphyco --cov-branch --cov-report=term-missing --cov-report=json:evidence/coverage.json --cov-report=html:evidence/html --junitxml=evidence/junit.xml 2>&1 | tee evidence/tests.log
+      - name: Whole package and module coverage inventory
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path('evidence/coverage.json').read_text())
+          out={'package':d['totals'],'files':{k:v['summary'] for k,v in d['files'].items()}}
+          Path('evidence/coverage-inventory.json').write_text(json.dumps(out,indent=2))
+          for k,v in out['files'].items():
+              print(k,'lines',v['covered_lines'],v['num_statements'],'branches',v['covered_branches'],v['num_branches'])
+          print('PACKAGE',json.dumps(out['package']))
+          PY
+      - name: Candidate coverage targets
+        run: |
+          python - <<'PY'
+          import json
+          d=json.load(open('evidence/coverage.json'))['totals']
+          for label,hit,total in [('line','covered_lines','num_statements'),('branch','covered_branches','num_branches')]:
+              print(label,d[hit],d[total],100*d[hit]/d[total])
+              assert d[hit]/d[total]>=.95, label
+          PY
+      - name: Verify examples
+        run: |
+          root="$PWD"
+          mkdir -p /tmp/graphyco-examples
+          cd /tmp/graphyco-examples
+          for example in "$root"/examples/*.py; do python "$example"; done
+          test -s trajectory.json
+          test -s benchmark.json
+          test -s report.html
+          cp trajectory.json benchmark.json report.html "$root/evidence/"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adoption-full-package-audit
+          path: evidence
+          if-no-files-found: error
+  core-smoke:
+    # Pin a runner with Python 3.9 toolcache for the advertised version matrix.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install CPU PyTorch
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Install core package without optional GUI
+        run: python -m pip install -e ".[dev]"
+      - name: Verify candidate metadata
+        run: python -c "import graphyco, importlib.metadata as m; assert graphyco.__version__ == m.version('graphyco') == '0.3.0rc1'"
+      - name: Verify PySide6 is absent
+        run: |
+          python -c "import importlib.util; assert importlib.util.find_spec('PySide6') is None"
+      - name: Run package regression tests
+        run: |
+          mkdir -p matrix-evidence
+          git rev-parse HEAD > matrix-evidence/sha.txt
+          python -m pip freeze > matrix-evidence/dependencies.txt
+          python -m pytest -q --junitxml=matrix-evidence/junit.xml
+      - name: CPU monitor overhead probe (non-gating performance)
+        if: matrix.python-version == '3.11'
+        run: python benchmarks/monitor_overhead.py --steps 12 --warmup 4 --width 16 --json /tmp/graphyco-cpu-perf.json
+      - name: Build distributable wheel
+        run: python -m build --wheel --no-isolation
+      - name: Build distributable source archive
+        run: python -m build --sdist --no-isolation
+      - name: Verify source archive includes runtime assets
+        run: |
+          python - <<'PY'
+          import glob
+          import tarfile
+          files = glob.glob("dist/*.tar.gz")
+          assert len(files) == 1, files
+          with tarfile.open(files[0], "r:gz") as archive:
+              names = archive.getnames()
+          for asset in (
+              "pyproject.toml", "README.md",
+              "src/graphyco/visualizer/static/visualizer.html",
+              "src/graphyco/visualizer/static/visualizer.css",
+              "src/graphyco/visualizer/static/visualizer.js",
+          ):
+              assert any(name.endswith("/" + asset) for name in names), asset
+          print("sdist contains metadata, readme, and visualizer assets")
+          PY
+      - name: Verify static assets inside wheel
+        run: |
+          python - <<'PY'
+          from glob import glob
+          from zipfile import ZipFile
+          files = glob("dist/*.whl")
+          assert len(files) == 1, files
+          with ZipFile(files[0]) as wheel:
+              names = set(wheel.namelist())
+          for name in ("visualizer.html", "visualizer.css", "visualizer.js"):
+              assert any(p.endswith("graphyco/visualizer/static/" + name) for p in names), name
+          print("Wheel contains required visualizer static assets")
+          PY
+      - name: Install and exercise built wheel
+        run: |
+          python -m venv --system-site-packages /tmp/graphyco-wheel-venv
+          /tmp/graphyco-wheel-venv/bin/python -m pip install --no-deps --force-reinstall dist/*.whl
+          cd /tmp
+          /tmp/graphyco-wheel-venv/bin/python - <<'PY'
+          import graphyco
+          from graphyco.bridge.torch_bridge import trace_to_graph
+          from graphyco.core.primitives import GraphState
+          from graphyco.visualizer.renderer import Renderer
+          from torch import nn
+          assert isinstance(trace_to_graph(nn.Sequential(nn.Linear(2, 2))), GraphState)
+          assert 'id="embedded-data"' in Renderer().assemble({"architectures": {}})
+          assert "site-packages" in graphyco.__file__, graphyco.__file__
+          print("Built wheel import and core extraction successful")
+          PY
+      - name: Verify headless CLI from installed wheel
+        run: |
+          cd /tmp
+          /tmp/graphyco-wheel-venv/bin/graphyco --model resnet --steps 1 --query summary > /tmp/graphyco-wheel-cli.json
+          /tmp/graphyco-wheel-venv/bin/python -m json.tool /tmp/graphyco-wheel-cli.json >/dev/null
+      - name: Install and exercise source archive outside repository
+        run: |
+          python -m venv --system-site-packages /tmp/graphyco-sdist-venv
+          /tmp/graphyco-sdist-venv/bin/python -m pip install --no-deps --force-reinstall dist/*.tar.gz
+          cd /tmp
+          /tmp/graphyco-sdist-venv/bin/python - <<'PY'
+          import graphyco
+          from graphyco.visualizer.renderer import Renderer
+          assert "site-packages" in graphyco.__file__, graphyco.__file__
+          assert 'id="embedded-data"' in Renderer().assemble({"architectures": {}})
+          print("Built source archive install/import successful")
+          PY
+
+      - name: Check distribution metadata
+        run: |
+          python -m pip install twine
+          python -m twine check dist/*
+          sha256sum dist/* > dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rc-matrix-${{ matrix.python-version }}
+          path: |
+            dist/
+            matrix-evidence/
+            /tmp/graphyco-cpu-perf.json
+          if-no-files-found: error
+  independent-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install and record environment
+        run: |
+          mkdir -p /tmp/mloss-oracle
+          git rev-parse HEAD > /tmp/mloss-oracle/experiment-sha.txt
+          echo "${GITHUB_SHA}" > /tmp/mloss-oracle/baseline-sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . 'networkx==3.4.2'
+          python -m pip freeze > /tmp/mloss-oracle/dependencies.txt
+      - name: Compare exact metrics to NetworkX
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/mathematical/networkx_oracle.py /tmp/mloss-oracle/report.json 2>&1 | tee /tmp/mloss-oracle/oracle.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p1-independent-oracle
+          path: /tmp/mloss-oracle
+          if-no-files-found: error
+  real-architectures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify source and install matched CPU distributions
+        run: |
+          mkdir -p /tmp/mloss-architecture
+          git rev-parse HEAD > /tmp/mloss-architecture/experiment-sha.txt
+          echo "${GITHUB_SHA}" > /tmp/mloss-architecture/candidate-sha.txt
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . 'networkx==3.4.2'
+          python -m pip check
+          python -m pip freeze > /tmp/mloss-architecture/dependencies.txt
+          lscpu > /tmp/mloss-architecture/runner.txt
+      - name: Execute preregistered architecture study
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/graph_fidelity/architecture_profiles.py /tmp/mloss-architecture/report.json 2>&1 | tee /tmp/mloss-architecture/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2b-architecture-profiles
+          path: /tmp/mloss-architecture
+          if-no-files-found: error
+
+  controlled-graphs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify frozen candidate and record environment
+        run: |
+          mkdir -p /tmp/mloss-structural
+          git rev-parse HEAD > /tmp/mloss-structural/experiment-sha.txt
+          echo "${GITHUB_SHA}" > /tmp/mloss-structural/candidate-sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . 'networkx==3.4.2'
+          python -m pip freeze > /tmp/mloss-structural/dependencies.txt
+      - name: Run registered graph experiments
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/structural_discrimination/controlled_graphs.py /tmp/mloss-structural/report.json 2>&1 | tee /tmp/mloss-structural/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2a-structural-discrimination
+          path: /tmp/mloss-structural
+          if-no-files-found: error
+
+  native-composite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify source and install comparison tools
+        run: |
+          mkdir -p /tmp/mloss-composite
+          git rev-parse HEAD > /tmp/mloss-composite/experiment-sha.txt
+          echo "${GITHUB_SHA}" > /tmp/mloss-composite/candidate-sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . 'networkx==3.4.2'
+          python -m pip freeze > /tmp/mloss-composite/dependencies.txt
+          lscpu > /tmp/mloss-composite/runner.txt
+      - name: Matched task evaluation
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/comparisons/native_composite.py /tmp/mloss-composite/report.json 2>&1 | tee /tmp/mloss-composite/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p3b-composite-comparison
+          path: /tmp/mloss-composite
+          if-no-files-found: error
+
+  controlled-functional:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify source and record environment
+        run: |
+          mkdir -p /tmp/mloss-functional
+          git rev-parse HEAD > /tmp/mloss-functional/experiment-sha.txt
+          echo "${GITHUB_SHA}" > /tmp/mloss-functional/candidate-sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e .
+          python -m pip freeze > /tmp/mloss-functional/dependencies.txt
+      - name: Run registered functional study
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/functional_relationships/controlled_branches.py /tmp/mloss-functional/report.json 2>&1 | tee /tmp/mloss-functional/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p3a-functional-relationship
+          path: /tmp/mloss-functional
+          if-no-files-found: error
+
+  candidate-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify candidate and install dependencies
+        run: |
+          mkdir -p /tmp/mloss-candidate
+          git rev-parse HEAD > /tmp/mloss-candidate/sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[dev]' pytest-cov
+          python -m pip check
+          python -m pip freeze > /tmp/mloss-candidate/dependencies.txt
+      - name: Full regression and coverage
+        run: |
+          set -o pipefail
+          python -m pytest -ra --cov=graphyco --cov-branch --cov-report=term-missing --cov-report=json:/tmp/mloss-candidate/coverage.json 2>&1 | tee /tmp/mloss-candidate/tests.log
+          python - <<'PY'
+          import json
+          d=json.load(open('/tmp/mloss-candidate/coverage.json'))
+          files=[v['summary'] for k,v in d['files'].items() if any('/graphyco/'+x+'/' in '/'+k for x in ('core','bridge','observer'))]
+          assert files
+          for name,hit,total in [('line','covered_lines','num_statements'),('branch','covered_branches','num_branches')]:
+              a,b=sum(x[hit] for x in files),sum(x[total] for x in files)
+              print(name,a,b,100*a/b)
+              assert a/b >= (.95 if name=='line' else .90)
+          PY
+      - name: CPU Gloo
+        run: |
+          set -o pipefail
+          python -m torch.distributed.run --standalone --nnodes=1 --nproc-per-node=2 benchmarks/ddp_parity.py 2>&1 | tee /tmp/mloss-candidate/ddp.log
+      - name: CPU Inductor
+        run: |
+          set -o pipefail
+          python -m pytest -ra tests/test_multirank_inductor_cpu.py 2>&1 | tee /tmp/mloss-candidate/inductor.log
+      - name: Long run legacy CPU path
+        run: python experiments/mloss/benchmarks/performance/candidate_memory.py --steps 2000 --stats-backend cpu --output /tmp/mloss-candidate/memory-cpu.json
+      - name: Long run optional NumPy path
+        run: python experiments/mloss/benchmarks/performance/candidate_memory.py --steps 2000 --stats-backend cpu_numpy --output /tmp/mloss-candidate/memory-numpy.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p4c-candidate-runtime
+          path: /tmp/mloss-candidate
+          if-no-files-found: error
+
+  optional-cpu-optimization:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare environment
+        run: |
+          mkdir -p /tmp/mloss-optimization
+          git rev-parse HEAD > /tmp/mloss-optimization/sha.txt
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e '.[dev]'
+          python -m pip freeze > /tmp/mloss-optimization/dependencies.txt
+      - name: Regression suite
+        run: |
+          set -o pipefail
+          python -m pytest -ra --junitxml=/tmp/mloss-optimization/junit.xml 2>&1 | tee /tmp/mloss-optimization/tests.log
+      - name: Paired backend measurement
+        if: '!cancelled()'
+        run: |
+          set -o pipefail
+          python experiments/mloss/benchmarks/performance/compare_cpu_stats.py /tmp/mloss-optimization/report.json 2>&1 | tee /tmp/mloss-optimization/benchmark.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p4b-optional-cpu-optimization
+          path: /tmp/mloss-optimization
+          if-no-files-found: error
+  physical-cuda-amp-inductor:
+    if: github.event_name == 'workflow_dispatch' && inputs.physical_cuda && github.ref == 'refs/heads/mloss'
+    runs-on: [self-hosted, linux, x64, gpu]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify hardware and install package
+        run: |
+          python -m pip install -e ".[dev]"
+          python -c "import torch; assert torch.cuda.is_available(), 'GPU required'"
+      - name: CUDA AMP and Inductor training / metric parity
+        run: python benchmarks/gpu_hardware_gates.py --mode single --output /tmp/cuda-gate.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physical-cuda-gate
+          path: /tmp/cuda-gate.json
+          if-no-files-found: warn
+
+  physical-multigpu-nccl:
+    if: github.event_name == 'workflow_dispatch' && inputs.physical_nccl && github.ref == 'refs/heads/mloss'
+    runs-on: [self-hosted, linux, x64, multi-gpu]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify two physical CUDA GPUs and install
+        run: |
+          python -m pip install -e ".[dev]"
+          python -c "import torch; assert torch.cuda.device_count() >= 2, 'two GPUs required'"
+      - name: True NCCL two-rank training allreduce parity
+        run: |
+          set -o pipefail
+          mkdir -p gpu-evidence
+          git rev-parse HEAD > gpu-evidence/sha.txt
+          nvidia-smi > gpu-evidence/hardware.txt
+          python -m pip freeze > gpu-evidence/dependencies.txt
+          python -m torch.distributed.run --standalone --nproc-per-node=2 benchmarks/gpu_hardware_gates.py --mode distributed 2>&1 | tee gpu-evidence/nccl.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physical-nccl-gate
+          path: gpu-evidence
+          if-no-files-found: error
+  evidence:
+    if: always()
+    needs: [trained-use-cases, specialized, scalability, release-readiness, full-package-coverage, core-smoke, independent-oracle, real-architectures, controlled-graphs, native-composite, controlled-functional, candidate-runtime, optional-cpu-optimization, physical-cuda-amp-inductor, physical-multigpu-nccl]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: evidence/current
+      - name: Assemble review bundle and gate report
+        env:
+          TRAINED_USE_CASES: ${{ needs.trained-use-cases.result }}
+          SPECIALIZED: ${{ needs.specialized.result }}
+          SCALABILITY: ${{ needs.scalability.result }}
+          RELEASE_READINESS: ${{ needs.release-readiness.result }}
+          FULL_PACKAGE_COVERAGE: ${{ needs.full-package-coverage.result }}
+          CORE_SMOKE: ${{ needs.core-smoke.result }}
+          INDEPENDENT_ORACLE: ${{ needs.independent-oracle.result }}
+          REAL_ARCHITECTURES: ${{ needs.real-architectures.result }}
+          CONTROLLED_GRAPHS: ${{ needs.controlled-graphs.result }}
+          NATIVE_COMPOSITE: ${{ needs.native-composite.result }}
+          CONTROLLED_FUNCTIONAL: ${{ needs.controlled-functional.result }}
+          CANDIDATE_RUNTIME: ${{ needs.candidate-runtime.result }}
+          OPTIONAL_CPU_OPTIMIZATION: ${{ needs.optional-cpu-optimization.result }}
+          PHYSICAL_CUDA_AMP_INDUCTOR: ${{ needs.physical-cuda-amp-inductor.result }}
+          PHYSICAL_MULTIGPU_NCCL: ${{ needs.physical-multigpu-nccl.result }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, shutil, xml.etree.ElementTree as ET
+          from pathlib import Path
+          root = Path('evidence')
+          current = root / 'current'
+          root.mkdir(exist_ok=True)
+          shutil.copytree('experiments/mloss/results',root/'historical',dirs_exist_ok=True)
+          shutil.copytree('experiments/mloss/final',root/'paper-and-protocols',dirs_exist_ok=True)
+          for folder in ('docs','usage','verification'):
+              shutil.copytree(folder,root/'documentation'/folder,dirs_exist_ok=True)
+          for file in ('README.md','CHANGELOG.md','CITATION.cff','CONTRIBUTING.md','pyproject.toml','LICENSE'):
+              if Path(file).is_file(): shutil.copy2(file,root/'documentation'/file)
+          expected = {"final-trained":"results.json","final-specialized-torchlens":"report.json","final-specialized-comgra":"report.json","final-specialized-ddp":"report.json","final-scaling-graph":"report.json","final-scaling-resnet50":"report.json","final-scaling-transformer8":"report.json","final-release-readiness":"coverage.json","adoption-full-package-audit":"coverage.json","p1-independent-oracle":"report.json","p2b-architecture-profiles":"report.json","p2a-structural-discrimination":"report.json","p3b-composite-comparison":"report.json","p3a-functional-relationship":"report.json","p4c-candidate-runtime":"memory-cpu.json","p4b-optional-cpu-optimization":"report.json","rc-matrix-3.9":"junit.xml","rc-matrix-3.10":"junit.xml","rc-matrix-3.11":"junit.xml","rc-matrix-3.12":"junit.xml","rc-matrix-3.13":"junit.xml"}
+          jobs = {k:os.environ[k.replace('-','_').upper()] for k in ["trained-use-cases","specialized","scalability","release-readiness","full-package-coverage","core-smoke","independent-oracle","real-architectures","controlled-graphs","native-composite","controlled-functional","candidate-runtime","optional-cpu-optimization","physical-cuda-amp-inductor","physical-multigpu-nccl"]}
+          for job,artifact,file in [('physical-cuda-amp-inductor','physical-cuda-gate','cuda-gate.json'),('physical-multigpu-nccl','physical-nccl-gate','nccl.log')]:
+              if jobs[job]!='skipped': expected[artifact]=file
+          missing = [f'{a}/{f}' for a,f in expected.items() if not any((current/a).rglob(f))]
+          invalid = []
+          for p in sorted(current.rglob('*.json')):
+              try: json.loads(p.read_text())
+              except (ValueError,UnicodeError): invalid.append(str(p.relative_to(root)))
+          metrics,tests = {},{}
+          cov=current/'adoption-full-package-audit'/'coverage.json'
+          if cov.is_file():
+              d=json.loads(cov.read_text())['totals']
+              for label,hit,total in [('line','covered_lines','num_statements'),('branch','covered_branches','num_branches')]:
+                  if d.get(total): metrics[label]={'covered':d[hit],'total':d[total],'percent':100*d[hit]/d[total]}
+          junit=current/'adoption-full-package-audit'/'junit.xml'
+          if junit.is_file():
+              suites=list(ET.parse(junit).getroot().iter('testsuite'))
+              tests={k:sum(int(s.get(k,'0')) for s in suites) for k in ('tests','failures','errors','skipped')}
+              tests['passed']=tests['tests']-tests['failures']-tests['errors']-tests['skipped']
+          required=[j for j in jobs if not j.startswith('physical-') or jobs[j]!='skipped']
+          ok=all(jobs[j]=='success' for j in required) and not missing and not invalid and all(metrics.get(k,{}).get('percent',0)>=95 for k in ('line','branch')) and tests.get('passed',0)>0 and not tests.get('failures',1) and not tests.get('errors',1)
+          data={'run_id':os.environ['GITHUB_RUN_ID'],'head':os.environ['GITHUB_SHA'],'jobs':jobs,'missing_artifacts':missing,'invalid_json':invalid,'coverage':metrics,'tests':tests,'internal_gate_passed':ok,'external_adoption':'OPEN: genuine independent use and feedback required','publication':'NOT PUBLISHED','permanent_archive':'OPEN: preserve bundle beyond Actions retention','manuscript':'DRAFT: reconcile claims with current evidence and typeset manually','gpu_scope':'Skipped physical gates remain unverified','historical_scope':'Historical results separate; not pooled with current results'}
+          (root/'readiness.json').write_text(json.dumps(data,indent=2)+'\n')
+          lines=['# GRAPHyco final verification','',f"Commit: {data['head']}",f"Internal gate: {'PASS' if ok else 'FAIL'}",'','## Job results']+[f'- {k}: {v}' for k,v in jobs.items()]+['','## Coverage and tests',json.dumps(metrics),json.dumps(tests),'','## Missing / invalid evidence',str(missing),str(invalid),'','## Open human gates',data['external_adoption'],data['publication'],data['permanent_archive'],data['manuscript'],data['gpu_scope'],data['historical_scope']]
+          report='\n'.join(lines)+'\n'
+          (root/'READINESS.md').write_text(report)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write(report)
+          files={str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.rglob('*')) if p.is_file()}
+          (root/'manifest.json').write_text(json.dumps({'head':data['head'],'run_id':data['run_id'],'sha256':files},indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: graphyco-final-integrated-evidence
+          path: evidence/
+          retention-days: 90
+          if-no-files-found: error
+      - name: Enforce internal gate after preserving evidence
+        if: always()
+        run: python -c "import json; assert json.load(open('evidence/readiness.json'))['internal_gate_passed'], 'See preserved evidence and failed gates'"
