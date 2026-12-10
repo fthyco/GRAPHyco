@@ -31,6 +31,28 @@ def main():
                         page.screenshot(path=str(plates/(name+".png")),full_page=True)
                         (plates/(name+".svg")).write_text(page.locator("#atlas").evaluate("el=>new XMLSerializer().serializeToString(el)"))
                 page.select_option("#theme","light")
+                # Anchor both zoom directions at an off-center cursor and verify
+                # actual screen coordinates of every node, not just camera state.
+                zoom_check=page.evaluate("""()=> {
+                    const svg=document.querySelector('#atlas');
+                    const centers=()=>Object.fromEntries([...svg.querySelectorAll('[data-node]')].map(el=>{
+                        const b=el.getBBox(),p=new DOMPoint(b.x+b.width/2,b.y+b.height/2).matrixTransform(el.getScreenCTM());
+                        return [el.dataset.node,[p.x,p.y]]
+                    }));
+                    const box=svg.getBoundingClientRect(),x=Math.round(box.left+box.width*.71),y=Math.round(box.top+box.height*.29);
+                    const wheel=dy=>svg.dispatchEvent(new WheelEvent('wheel',{clientX:x,clientY:y,deltaY:dy,bubbles:true,cancelable:true}));
+                    const a=centers();wheel(-400);const b=centers();wheel(400);const c=centers();
+                    const r=Math.exp(.4),errs=Object.keys(a).flatMap(k=>[
+                        Math.abs(b[k][0]-(x+(a[k][0]-x)*r)),Math.abs(b[k][1]-(y+(a[k][1]-y)*r)),
+                        Math.abs(c[k][0]-a[k][0]),Math.abs(c[k][1]-a[k][1])
+                    ]);
+                    wheel(-100000);const max=centers();wheel(-100000);const maxAgain=centers();
+                    wheel(100000);const min=centers();wheel(100000);const minAgain=centers();
+                    document.querySelector('#reset').click();
+                    const reset=centers();
+                    return {maxError:Math.max(...errs),clamp:JSON.stringify(max)===JSON.stringify(maxAgain)&&JSON.stringify(min)===JSON.stringify(minAgain),reset:JSON.stringify(a)===JSON.stringify(reset)};
+                }""")
+                assert zoom_check["maxError"]<0.01 and zoom_check["clamp"] and zoom_check["reset"],(check["id"],m,zoom_check)
             page.select_option("#layout","Layered")
         page.select_option("#model","0");page.locator("[data-node]").first.dispatch_event("click");assert "incoming" in page.locator("#inspect").inner_text()
         page.locator("#arrows").uncheck();assert page.locator("[data-edge]").first.get_attribute("marker-end")=="none"
@@ -41,6 +63,6 @@ def main():
         page.emulate_media(color_scheme="light");page.wait_for_function("document.documentElement.dataset.theme === 'light'")
         assert not errors,errors
         browser.close()
-    report=json.loads((out/"verification.json").read_text());report["browser_views_verified"]=75;report["theme_views_verified"]=150;report["browser_checks"]=["node/edge counts and identities","directed endpoints","finite repeated coordinates","monotonic Layered depth","inspector","arrow toggle","no page errors","light and dark SVG palette","system color scheme","hidden details and optional labels"];(out/"verification.json").write_text(json.dumps(report,indent=2))
+    report=json.loads((out/"verification.json").read_text());report["browser_views_verified"]=75;report["theme_views_verified"]=150;report["cursor_zoom_views_verified"]=75;report["browser_checks"]=["node/edge counts and identities","directed endpoints","finite repeated coordinates","monotonic Layered depth","inspector","arrow toggle","no page errors","light and dark SVG palette","system color scheme","hidden details and optional labels","cursor anchored wheel zoom: screen-coordinate scaling and roundtrip across 75 layouts, clamp and reset"];(out/"verification.json").write_text(json.dumps(report,indent=2))
     print("75 layouts, 150 theme views verified; 50 canonical PNG and SVG plates")
 if __name__=="__main__":main()
