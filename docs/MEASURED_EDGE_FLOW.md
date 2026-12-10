@@ -1,0 +1,29 @@
+# Measured Edge Flow — implementation contract
+
+Status: proposed production specification; local CPU proof of concept, not merged runtime functionality.
+
+## Semantics
+
+A symbolic FX edge is a directed dependency, not a physical wire. At a consumer boundary, record the actual direct tensor argument before consumer execution. At backward, record its gradient contribution before accumulation at the producer. The initial supported population is a single occurrence of a finite non-empty floating tensor per edge. Do not silently extrapolate to nested outputs, repeated argument occurrences, views with mutation, dynamic paths, containment edges, or non-finite tensors. A missing measurement is null, not zero. Repeated occurrences require port-level identity and a documented aggregation rule; their existing aggregate gradient is not sufficient to recover occurrence-level sensitivity.
+
+For aligned tensor elements a and g, report F=RMS(a), B=RMS(g), C=RMS(a*g). C is a first-order sensitivity proxy to multiplicative perturbation of that edge, not causal importance, parameter update magnitude, or a third flowing tensor. Do not calculate C from the product of two RMS scalars. Record shapes, element counts, observed flags and reason codes. Non-finite values need explicit status. Preserve legacy backward-only edge records and label them correctly.
+
+## Proposed additive report schema
+
+Each trajectory observation contains step, loss if measured, topology reference, edge_flow keyed by stable directed dependency ID, and flow_events. Each edge_flow record contains forward_rms, backward_rms, contribution_rms, numel, shape, observed (forward/backward/contribution), status. Unsupported measurements are null. Forward events group dependencies observed at the same consumer boundary; backward events reflect recorded autograd hook callback order. Events record ordering rather than claiming wall-clock transfer duration. Future event timestamp support must distinguish CPU dispatch, synchronized device timings and the profiler clock. Loss, backward and optimizer boundaries must not be inferred from arbitrary animation time.
+
+## Rendering
+
+Default layout Layered; alternative layouts remain selectable. One compact responsive toolbar. Fit aspect ratio without distortion. Levels: full graph, depth focus, neighborhood, edge inspector, future verified hierarchical module grouping. Preserve all original endpoints in the detailed view. For real hierarchy aggregation, report member counts and the exact aggregation rule; never present a containment edge as tensor dataflow.
+
+Use separate controls for training step and within-step event. Forward pulse source to consumer; backward pulse consumer to source. Animate only recorded nonzero events. Zero is measured, missing is dashed/unavailable; an unsupported edge has no pulse. Contribution is static magnitude, no invented direction. Node color and size encode explicitly selected metrics; edge width/color encode measured magnitude with an identified fixed per-report scale and legend. Playback duration and interpolation are display conventions, not execution speed. Same payload, event index, interpolation fraction, layout and camera yield the same frame. Live mode must freeze a declared scale or explicitly announce a scale change. Keep normalized scale independent of selected step or focus; maintain exact raw values in inspector. No synthetic jitter or inferred edge values from node metrics.
+
+## Validation gates before production
+
+1. Analytic fan-out x*2+x*3: branch gradients 2 and 3 before accumulation, input gradient 5; compare all RMS fields to direct tensor calculations. Extend to repeated argument occurrences, broadcasting, nested outputs and missing/nonfinite cases.
+2. Native parity: outputs, loss, input and parameter gradients, buffers, optimizer state and parameters after updates; fixed seeds and declared tolerances. Compare with the original unmodified model when claiming original-model support. Run CPU and physical CUDA independently.
+3. Real model pilot: ResNet18, then DenseNet121. Existing EdgeAutogradHook returns a view and conflicts with some in-place consumers. No automatic disabling of in-place operations in production. An explicitly out-of-place fixture can establish a limited proof of concept, not compatibility of the original graph.
+4. Verify event provenance, exact edge identities, values, direction, fixed scales, zero/missing distinctions, reproducible event frames, focus, zoom, browser and Qt, export, screen ratios, and legacy reports.
+5. Measure incremental runtime and memory cost; avoid retaining unnecessary tensor clones, bound history, document coverage and unsupported cases. Separate raw measurements from visualization and test the new feature before merging.
+
+Local proof of concept (CPU, Torch 2.10.0, torchvision 0.25.0, wheel from candidate 842cedf3ddfd3bf90cbc1f750d9bc150a39a3618): ResNet18 10-class head, 71 nodes, 78 edges, eight Digits training steps, SGD 0.01, batch 8, seed 42, explicitly out-of-place ReLU fixture. 78/78 direct edge measurements per step for all three metrics. Compared with an uninstrumented copy of the same out-of-place fixture: maximum absolute parameter-gradient and parameter-update discrepancies 0 in this run, output/input gradient and buffer parity asserted. Chromium compared 1872 scalar fields, checked fixed domains, sampled event identities, playback and four screen sizes. These observations are not a claim of production integration, original in-place compatibility, independent per-occurrence validation, or GPU timing accuracy.
