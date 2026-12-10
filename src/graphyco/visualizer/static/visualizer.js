@@ -31,7 +31,7 @@ function metric(nid,mode){
  if(mode==='activation')return measurement(r,'act_rms','activation','activation_rms');
  if(mode==='param')return measurement(r,'param_grad_rms','parameter_gradient');
  if(mode==='sensitivity'){
-  if(r&&own(r,'ratio_grad_act')){const v=finite(r.ratio_grad_act);return v===0&&!own(r.observed,'ratio_grad_act')?null:r.observed?.ratio_grad_act===false?null:v}
+  if(r&&own(r,'ratio_grad_act')){const v=finite(r.ratio_grad_act);return v===0&&!own(r.observed,'ratio_grad_act')&&step()&&!own(r,'activation')?null:r.observed?.ratio_grad_act===false?null:v}
   if(r?.metrics){const g=measurement(r,'grad_rms','activation_gradient'),x=measurement(r,'act_rms','activation','activation_rms');return g!==null&&x!==null&&x>0?g/x:null}
   return null
  }
@@ -45,7 +45,7 @@ function addValue(parent,label,v){const row=document.createElement('div');row.cl
 function currentRaw(){return step()?.static_graph||arch().static_graph||{nodes:{},edges:[]}}
 // SCC condensation gives a deterministic layer for every node, even for cyclic input.
 function graphData(){
- const raw=currentRaw();if(cache&&cache.raw===raw&&cache.name===keys[+model.value])return cache.d;
+ const raw=currentRaw();if(cache&&cache.raw===raw&&cache.name===(keys[+model.value]||''))return cache.d;
  const nodes=Object.keys(object(raw.nodes)).sort(),idx=new Map(nodes.map((n,i)=>[n,i]));
  const details=nodes.map(n=>raw.nodes[n]||{}),edgeDetails=Array.isArray(raw.edges)?raw.edges:[];
  const edges=edgeDetails.map(e=>{if(!idx.has(e.source)||!idx.has(e.target))throw Error('Invalid edge endpoint');return [idx.get(e.source),idx.get(e.target)]});
@@ -207,4 +207,4 @@ try{const saved=localStorage.getItem('graphyco-theme');if(['system','light','dar
 media.addEventListener('change',()=>{if($('theme').value==='system')setTheme()});
 window.addEventListener('resize',()=>draw(false));
 window.cartography={draw,positions,graph,metric,loadData};setTheme();
-try{const embedded=$('embedded-data').textContent.trim();if(window.__GRAPHYCO_DATA__)loadData(window.__GRAPHYCO_DATA__);else if(embedded)loadData(JSON.parse(embedded));else loadData({architectures:{}})}catch(e){$('empty').hidden=false;$('empty').textContent='Invalid report: '+e.message}
+try{const embedded=$('embedded-data').textContent.trim();if(window.__GRAPHYCO_DATA__)loadData(window.__GRAPHYCO_DATA__);else if(embedded)loadData(JSON.parse(embedded));else {loadData({architectures:{}});fetch('dynamic_flow_benchmark.json').then(r=>{if(!r.ok)throw Error('No report');return r.json()}).then(loadData).catch(()=>{})}}catch(e){$('empty').hidden=false;$('empty').textContent='Invalid report: '+e.message}
