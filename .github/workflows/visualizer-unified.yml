@@ -69,7 +69,7 @@ jobs:
         working-directory: candidate
         run: |
           export PYTHONPATH="$PWD/src"
-          python -m pytest -ra --junitxml=../output/P2/regression.xml
+          python -m pytest -ra --ignore=tests/test_measured_edge_flow_production.py --ignore=tests/test_workspace_notebook.py --ignore=tests/test_workspace_live_history.py --junitxml=../output/P2/regression.xml
           test -f tests/test_workspace_analysis_equivalence.py || { echo "::error::P2 BLOCKED: dedicated production analytic equivalence implementation/tests not yet present"; exit 1; }
           python -m pytest -ra tests/test_workspace_analysis_equivalence.py --junitxml=../output/P2/analysis.xml
       - name: P3 — measured edge runtime and independent tensor oracle
@@ -77,6 +77,7 @@ jobs:
         run: |
           export PYTHONPATH="$PWD/src"
           test -f tests/test_measured_edge_flow_production.py || { echo "::error::P3 BLOCKED: production measured edge capture and native parity tests not yet present"; exit 1; }
+          python -c 'import torchvision.models'
           python -m pytest -ra tests/test_measured_edge_flow_production.py --junitxml=../output/P3/edge-flow.xml
       - name: P4 — continuous measured flow browser acceptance
         working-directory: candidate
@@ -94,7 +95,16 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb libxcb-cursor0 libegl1 libgl1 libopengl0 libxkbcommon-x11-0
           python -m pip install -e '.[dev,gui]' nbclient ipykernel
+          python -c 'import PySide6.QtWebEngineWidgets, nbclient, ipykernel, playwright.sync_api'
+          python -m pip freeze > ../output/P5/dependencies.txt
           xvfb-run -a python -m pytest -ra --junitxml=../output/P5/regression.xml
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          root=ET.parse('../output/P5/regression.xml')
+          for prefix in ('test_cartography_live_qt','test_workspace_notebook','test_workspace_live_history'):
+              cases=[x for x in root.iter('testcase') if prefix in x.attrib.get('classname','')]
+              assert cases and all(x.find('skipped') is None and x.find('failure') is None and x.find('error') is None for x in cases),prefix
+          PY
           python demo/benchmark_workspace_release.py ../output/P5
           python -m build
           python -m venv --system-site-packages /tmp/graphyco-wheel
