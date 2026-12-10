@@ -1,12 +1,6 @@
 name: DenseNet121 pretrained transfer flow showcase
+# Kept for manual diagnostics; unified integration workflow owns push CI.
 on:
-  push:
-    branches: [visualizer-next]
-    paths:
-      - '.github/workflows/demo-transfer-flow.yml'
-      - 'demo/transfer_learning.py'
-      - 'demo/transfer_flow.js'
-      - 'demo/verify_transfer_flow.py'
   workflow_dispatch:
 permissions:
   contents: read
