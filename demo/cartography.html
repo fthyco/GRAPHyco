@@ -18,7 +18,7 @@ let palette=colors.light;
 function setTheme(){const mode=$('theme').value;const effective=mode==='system'?(media.matches?'dark':'light'):mode;document.documentElement.dataset.theme=effective;palette=colors[effective];draw(false)}
 function openPanel(value){$('panel').hidden=!value;$('info').setAttribute('aria-expanded',String(value))}
 
-let yaw=.23,pitch=.08,zoom=1,selected=-1,drag=null,wasDrag=false;
+let yaw=.23,pitch=.08,zoom=1,panX=0,panY=0,selected=-1,drag=null,wasDrag=false;
 function element(tag,attrs={},parent=svg){const n=document.createElementNS(NS,tag);Object.entries(attrs).forEach(([k,v])=>n.setAttribute(k,String(v)));parent.appendChild(n);return n}
 function txt(x,y,s,attrs={},parent=svg){const n=element('text',{x,y,fill:palette.muted,'font-family':'monospace','font-size':9,...attrs},parent);n.textContent=s;return n}
 function fmt(n){return Number(n).toLocaleString('en-US')}
@@ -52,13 +52,14 @@ function draw(refresh=true){
  const d=graph(),k=degree(d),m=layout.value,layered=m==='Layered',P=positions(d,m).map(projection),n=d.nodes.length,md=Math.max(...d.depth,1);
  const xmin=Math.min(...P.map(v=>v[0])),xmax=Math.max(...P.map(v=>v[0])),ymin=Math.min(...P.map(v=>v[1])),ymax=Math.max(...P.map(v=>v[1]));
  const scale=Math.min((W*.72)/Math.max(.1,xmax-xmin),(H*.87)/Math.max(.1,ymax-ymin))*zoom, cx=(xmax+xmin)/2,cy=(ymax+ymin)/2;
- const Q=P.map(([x,y])=>[W/2+(x-cx)*scale,H/2-(y-cy)*scale]);
+ const screen=(x,y)=>[W/2+panX+(x-cx)*scale,H/2+panY-(y-cy)*scale];
+ const Q=P.map(([x,y])=>screen(x,y));
  svg.replaceChildren();element('rect',{width:W,height:H,fill:palette.paper});const defs=element('defs');const marker=element('marker',{id:'arrow',markerWidth:4,markerHeight:4,refX:3,refY:2,orient:'auto',markerUnits:'userSpaceOnUse'},defs);element('path',{d:'M0 0 L4 2 L0 4',fill:'none',stroke:palette.edge,'stroke-width':.65},marker);
 
  const guides=element('g',{'aria-label':'Depth annotation guides'}), eg=element('g',{'aria-label':'Directed edges'}), ng=element('g',{'aria-label':'Graph nodes'}), lg=element('g',{'aria-label':'Node annotations'});
  if(layered&&$('labels').checked){
   const step=Math.max(1,Math.ceil(md/12));
-  for(let dep=0;dep<=md;dep+=step){const v=projection([.92*Math.sin(Math.PI*dep/md),0,1-2*dep/md]);const x=W/2+(v[0]-cx)*scale,y=H/2-(v[1]-cy)*scale;element('line',{x1:54,y1:y,x2:x-8,y2:y,stroke:palette.guide,'stroke-width':.45,'stroke-dasharray':'2 5'},guides);txt(26,y+3,'D'+String(dep).padStart(3,'0'),{'font-size':8},guides)}
+  for(let dep=0;dep<=md;dep+=step){const v=projection([.92*Math.sin(Math.PI*dep/md),0,1-2*dep/md]);const [x,y]=screen(v[0],v[1]);element('line',{x1:54,y1:y,x2:x-8,y2:y,stroke:palette.guide,'stroke-width':.45,'stroke-dasharray':'2 5'},guides);txt(26,y+3,'D'+String(dep).padStart(3,'0'),{'font-size':8},guides)}
  }
  d.edges.forEach(([a,b],i)=>{const [x1,y1]=Q[a],[x2,y2]=Q[b],span=Math.abs(d.depth[b]-d.depth[a]),r=Math.min(5.2,1.6+.65*Math.sqrt(k[b])),dist=Math.hypot(x2-x1,y2-y1)||1;let tx=x2-(x2-x1)*r/dist,ty=y2-(y2-y1)*r/dist;const bend=layered?Math.min(190,Math.abs(y2-y1)*.33):0;const path='M '+x1+' '+y1+' Q '+((x1+x2)/2-bend)+' '+((y1+y2)/2)+' '+tx+' '+ty;const focus=selected>=0&&(a===selected||b===selected);element('path',{d:path,fill:'none',stroke:focus?palette.focus:palette.edge,'stroke-width':focus?1.35:n>250?.48:n>60?.65:.9,opacity:focus?.95:n>250?.36:n>60?.55:.8,'marker-end':$('arrows').checked?'url(#arrow)':'none','data-edge':i,'data-source':d.nodes[a],'data-target':d.nodes[b]},eg)});
  const ordering=[...d.nodes.keys()].sort((a,b)=>P[a][2]-P[b][2]||a-b);
@@ -71,12 +72,24 @@ function draw(refresh=true){
  if(refresh)meta(d,k)
 }
 DATA.forEach((d,i)=>{const o=document.createElement('option');o.value=i;o.textContent=d.name;model.append(o)});
-function reset(){yaw=.23;pitch=.08;zoom=1;selected=-1;openPanel(false);draw()}
+function reset(){yaw=.23;pitch=.08;zoom=1;panX=0;panY=0;selected=-1;openPanel(false);draw()}
 model.onchange=reset;layout.onchange=reset;$('reset').onclick=reset;$('arrows').onchange=()=>draw(false);$('labels').onchange=()=>draw(false);
 svg.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};wasDrag=false});
 window.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>2){wasDrag=true;yaw+=dx*.009;pitch+=dy*.009;drag={x:e.clientX,y:e.clientY};draw(false)}});
 window.addEventListener('pointerup',()=>{drag=null;setTimeout(()=>wasDrag=false,0)});
-svg.addEventListener('wheel',e=>{e.preventDefault();zoom=Math.max(.55,Math.min(3,zoom*Math.exp(-e.deltaY*.001)));draw(false)},{passive:false});
+// Scale around the pointer in SVG user coordinates, including CSS scaling and letterboxing.
+svg.addEventListener('wheel',e=>{
+ e.preventDefault();
+ const matrix=svg.getScreenCTM();if(!matrix)return;
+ const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
+ const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?svg.clientHeight:1);
+ const next=Math.max(.55,Math.min(3,zoom*Math.exp(-delta*.001)));
+ if(next===zoom)return;
+ const ratio=next/zoom;
+ panX=ratio*panX+(1-ratio)*(p.x-W/2);
+ panY=ratio*panY+(1-ratio)*(p.y-H/2);
+ zoom=next;draw(false);
+},{passive:false});
 $('export').onclick=()=>{const blob=new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=graph().id+'-'+layout.value+'.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 $('info').onclick=()=>openPanel($('panel').hidden);$('close').onclick=()=>openPanel(false);
 document.addEventListener('keydown',e=>{if(e.key==='Escape')openPanel(false)});
