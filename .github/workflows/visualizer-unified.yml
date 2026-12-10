@@ -1,0 +1,113 @@
+name: GRAPHyco unified workspace acceptance P0-P5
+on:
+  push:
+    branches: [visualizer-next]
+    paths:
+      - 'src/graphyco/**'
+      - 'tests/**'
+      - 'demo/**'
+      - 'docs/VISUALIZER*.md'
+      - 'docs/MEASURED_EDGE_FLOW.md'
+      - 'pyproject.toml'
+      - '.github/workflows/visualizer-unified.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: workspace-unified-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHONHASHSEED: '0'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  QT_QPA_PLATFORM: offscreen
+  QTWEBENGINE_CHROMIUM_FLAGS: '--disable-gpu'
+jobs:
+  sequential-acceptance:
+    name: P0 → P1 → P2 → P3 → P4 → P5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: d770f7167e2fa5460c60119ce8736da201348def
+          path: baseline
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Setup pinned reference environment
+        run: |
+          mkdir -p output/{P0,P1,P2,P3,P4,P5}
+          git -C candidate rev-parse HEAD > output/candidate-sha.txt
+          git -C baseline rev-parse HEAD > output/baseline-sha.txt
+          python -m pip install 'torch==2.15.0+cpu' 'torchvision==0.29.2+cpu' --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install 'numpy==2.4.6' 'scipy==1.17.1' 'pandas==3.1.2' 'pytest==9.2.0' 'scikit-learn==1.9.1' 'networkx==3.6.1' 'playwright==1.65.3' 'build==1.6.1' wheel
+          python -m playwright install --with-deps chromium
+          python -m pip freeze > output/dependencies.txt
+          python --version > output/python.txt
+          python -m playwright --version > output/playwright.txt
+      - name: P0 — immutable API and report compatibility
+        run: |
+          PYTHONPATH="$PWD/baseline/src" python candidate/demo/freeze_visualizer_contract.py output/P0/baseline.json
+          PYTHONPATH="$PWD/candidate/src" python candidate/demo/freeze_visualizer_contract.py output/P0/candidate.json output/P0/baseline.json
+      - name: P0 — regenerate frozen topology fixtures
+        run: PYTHONPATH="$PWD/baseline/src" python candidate/demo/regenerate_workspace_fixtures.py baseline output/P0/fixtures
+      - name: P1 — existing browser compatibility
+        run: PYTHONPATH="$PWD/candidate/src" python candidate/demo/verify_production_visualizer.py output/P1/historical --demo-source output/P0/fixtures
+      - name: P1 — workspace feature acceptance
+        run: PYTHONPATH="$PWD/candidate/src" python candidate/demo/verify_workspace_contract.py output/P1 --fixtures output/P0/fixtures
+      - name: P2 — analytical equivalence
+        working-directory: candidate
+        run: |
+          export PYTHONPATH="$PWD/src"
+          python -m pytest -ra --junitxml=../output/P2/regression.xml
+          test -f tests/test_workspace_analysis_equivalence.py || { echo "::error::P2 BLOCKED: dedicated production analytic equivalence implementation/tests not yet present"; exit 1; }
+          python -m pytest -ra tests/test_workspace_analysis_equivalence.py --junitxml=../output/P2/analysis.xml
+      - name: P3 — measured edge runtime and independent tensor oracle
+        working-directory: candidate
+        run: |
+          export PYTHONPATH="$PWD/src"
+          test -f tests/test_measured_edge_flow_production.py || { echo "::error::P3 BLOCKED: production measured edge capture and native parity tests not yet present"; exit 1; }
+          python -m pytest -ra tests/test_measured_edge_flow_production.py --junitxml=../output/P3/edge-flow.xml
+      - name: P4 — continuous measured flow browser acceptance
+        working-directory: candidate
+        run: |
+          export PYTHONPATH="$PWD/src"
+          test -f demo/verify_workspace_measured_flow.py || { echo "::error::P4 BLOCKED: integrated flow renderer and acceptance runner not yet present"; exit 1; }
+          python demo/verify_workspace_measured_flow.py ../output/P4
+      - name: P5 — Qt, notebook, bounded memory, performance and installed package
+        working-directory: candidate
+        run: |
+          export PYTHONPATH="$PWD/src"
+          for f in tests/test_workspace_notebook.py tests/test_workspace_live_history.py demo/benchmark_workspace_release.py; do
+            test -f "$f" || { echo "::error::P5 BLOCKED: missing $f"; exit 1; }
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libxcb-cursor0 libegl1 libgl1 libopengl0 libxkbcommon-x11-0
+          python -m pip install -e '.[dev,gui]' nbclient ipykernel
+          xvfb-run -a python -m pytest -ra --junitxml=../output/P5/regression.xml
+          python demo/benchmark_workspace_release.py ../output/P5
+          python -m build
+          python -m venv --system-site-packages /tmp/graphyco-wheel
+          /tmp/graphyco-wheel/bin/python -m pip install --no-deps --force-reinstall dist/*.whl
+          cd /tmp
+          env -u PYTHONPATH /tmp/graphyco-wheel/bin/python -c "from graphyco.visualizer.renderer import Renderer; assert 'embedded-data' in Renderer().assemble({'architectures':{}})"
+      - name: Archive evidence and gate status
+        if: always()
+        run: |
+          mkdir -p output
+          find output -type f ! -name sha256.txt -print0 | sort -z | xargs -0 -r sha256sum > output/sha256.txt
+          echo "Candidate: $(cat output/candidate-sha.txt 2>/dev/null || echo unknown)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Stages run sequentially; failed or unimplemented gates stop later stages. No automatic merge or release." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workspace-unified-evidence
+          path: |
+            output/
+            candidate/dist/
+          if-no-files-found: error
