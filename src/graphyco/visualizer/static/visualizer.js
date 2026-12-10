@@ -372,6 +372,14 @@ function updateNodeVisual(el,d,i,k,mode,values,maxValue,emphasis){
  else{el.removeAttribute('transform');el.removeAttribute('data-incident-emphasis');el.setAttribute('stroke-width',el.dataset.baseStroke);el.setAttribute('opacity',el.dataset.baseOpacity)}
  let t=el.firstElementChild;if(!t)t=element('title',{},el);t.textContent=d.nodes[i]+' · degree '+k[i]+' · depth '+d.depth[i]+(mode==='structure'?'':' · '+fvalue(value));
 }
+function projectScene(d,m){
+ const P=positions(d,m).map(projection);
+ const xmin=Math.min(...P.map(v=>v[0])),xmax=Math.max(...P.map(v=>v[0])),ymin=Math.min(...P.map(v=>v[1])),ymax=Math.max(...P.map(v=>v[1]));
+ const scale=Math.min((W*.72)/Math.max(.1,xmax-xmin),(H*.87)/Math.max(.1,ymax-ymin))*zoom, cx=(xmax+xmin)/2,cy=(ymax+ymin)/2;
+ const screen=(x,y)=>[W/2+panX+(x-cx)*scale,H/2+panY-(y-cy)*scale];
+ const Q=P.map(([x,y])=>screen(x,y));
+ return {P,Q,screen}
+}
 function draw(refresh=true){
  // Toolbar visibility changes can resize the canvas. Commit controls before reading geometry.
  syncFlowControls();W=viewportWidth();svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
@@ -379,11 +387,7 @@ function draw(refresh=true){
  if(!n){scene=null;svg.replaceChildren();element('rect',{width:W,height:H,fill:palette.paper});updateFlowUI();if(refresh)meta(d,k);return}
  const focusNodes=focusSet(d);$('depth-start').max=Math.max(0,...d.depth);const mode=$('metric').value,values=d.nodes.map(nid=>metric(nid,mode)),maxValue=values.reduce((m,v)=>typeof v==='number'?Math.max(m,Math.abs(v)):m,0);
  if(scene?.d===d&&scene.key===sceneKey){const r=scene,emphasis=renderFlow(d,r.eg,r.fg,r.defs,focusNodes,r.edgeGeometry,r.retained);for(let i=0;i<n;i++)updateNodeVisual(r.nodeEls[i],d,i,k,mode,values,maxValue,emphasis);updateFlowUI();if(refresh)meta(d,k);return}
- const P=positions(d,m).map(projection);
- const xmin=Math.min(...P.map(v=>v[0])),xmax=Math.max(...P.map(v=>v[0])),ymin=Math.min(...P.map(v=>v[1])),ymax=Math.max(...P.map(v=>v[1]));
- const scale=Math.min((W*.72)/Math.max(.1,xmax-xmin),(H*.87)/Math.max(.1,ymax-ymin))*zoom, cx=(xmax+xmin)/2,cy=(ymax+ymin)/2;
- const screen=(x,y)=>[W/2+panX+(x-cx)*scale,H/2+panY-(y-cy)*scale];
- const Q=P.map(([x,y])=>screen(x,y));
+ const {P,Q,screen}=projectScene(d,m);
  // Annotation layout and selection halo can require a rebuild. Otherwise
  // keep edge/node identity, and update coordinates and gradient endpoints.
  if(scene?.d===d&&scene.staticKey===staticKey&&!$('labels').checked&&selected<0){
@@ -417,11 +421,83 @@ function draw(refresh=true){
 }
 
 
+/* Canvas2D cinematic prototype. No independent measurement or graph extraction.
+   Visual style is copied from the same SVG scene at each observation boundary.
+   Geometry and event weights are shared. Scientific inspection remains SVG. */
+let cinemaBackend='svg',canvasSnapshot=null,canvasLast=null;
+function cinemaCanvas(){return document.getElementById('cinema-canvas')}
+function hideCinemaCanvas(){const c=cinemaCanvas();c.hidden=true;svg.style.visibility='';canvasSnapshot=null;canvasLast=null}
+function setCinemaBackend(value){
+ if(!['svg','canvas'].includes(value))throw Error('Unknown presentation backend');
+ cinemaBackend=value;canvasSnapshot=null;canvasLast=null;hideCinemaCanvas();
+ $('cinema-backend').textContent=value==='canvas'?'Canvas 2D':'SVG';
+ if(document.documentElement.classList.contains('cinema'))seekCinema(cinemaTime,cinemaPeriod);
+ return cinemaBackend;
+}
+function snapshotCanvasScene(){
+ const d=graph(),r=scene;
+ const edges=r.retained.paths.map((base,i)=>{
+  const o=r.retained.rows[i],has=!!o?.parentNode,[a,b]=d.edges[i];
+  return {a,b,key:d.nodes[a]+'->'+d.nodes[b],baseWidth:Number(base.getAttribute('stroke-width')),baseOpacity:Number(base.getAttribute('opacity')),baseStroke:base.getAttribute('stroke'),baseDash:base.getAttribute('stroke-dasharray'),available:base.dataset.flowAvailable??null,value:base.hasAttribute('data-flow-value')?Number(base.dataset.flowValue):null,overlay:has?{width:Number(o.getAttribute('stroke-width')),full:Number(o.dataset.fullOpacity),strength:Number(o.dataset.strength),dash:o.getAttribute('stroke-dasharray'),direction:o.getAttribute('stroke').startsWith('url(')?$('flow-mode').value:null,saturated:o.dataset.visualSaturated==='true'}:null}
+ });
+ const nodes=r.nodeEls.map((el,i)=>({id:d.nodes[i],i,shape:el.tagName.toLowerCase(),radius:nodeRadius(r.k[i],d.nodes.length),fill:el.getAttribute('fill'),fillAlpha:el.hasAttribute('fill-opacity')?Number(el.getAttribute('fill-opacity')):1,stroke:el.getAttribute('stroke'),baseStroke:Number(el.dataset.baseStroke),baseOpacity:Number(el.dataset.baseOpacity),dash:el.getAttribute('stroke-dasharray'),metric:el.dataset.metric??null}));
+ return {d,edges,nodes,mode:$('flow-mode').value,delta:$('flow-delta').value,scale:$('flow-scale').value,paper:palette.paper,ink:palette.ink,layout:layout.value};
+}
+function canvasDash(ctx,s){ctx.setLineDash(s&&s!=='none'?s.trim().split(/\s+/).map(Number):[])}
+function canvasInk(hex,alpha){const n=parseInt(hex.slice(1),16);return 'rgba('+((n>>16)&255)+','+((n>>8)&255)+','+(n&255)+','+alpha+')'}
+function paintCinemaCanvas(){
+ const c=cinemaCanvas(),ctx=c.getContext('2d',{alpha:false});
+ if(!ctx)throw Error('Canvas 2D unavailable');
+ syncFlowControls();W=viewportWidth();
+ const d=graph(),row=step()||arch(),signature=JSON.stringify([stepIndex,$('flow-mode').value,$('flow-delta').value,$('flow-scale').value,layout.value,$('focus-mode').value,$('depth-start').value,document.documentElement.dataset.theme]);
+ // Capture the same raw values and encodings from SVG only when state changes.
+ if(!canvasSnapshot||canvasSnapshot.d!==d||canvasSnapshot.row!==row||canvasSnapshot.signature!==signature){
+  draw(false);
+  if(!scene?.nodeEls?.length){hideCinemaCanvas();return false}
+  canvasSnapshot={...snapshotCanvasScene(),row,signature};
+ }
+ const r=canvasSnapshot,{P,Q}=projectScene(d,r.layout),weights=eventWeights(flowEvents()),active=new Set(flowEvents()[flowEventIndex]||[]),eventMode=weights!==null;
+ const ratio=Math.min(2,window.devicePixelRatio||1),w=Math.max(1,Math.round(svg.clientWidth*ratio)),h=Math.max(1,Math.round(svg.clientHeight*ratio));
+ if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+ const scale=Math.min(w/W,h/H);
+ ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.fillStyle=r.paper;ctx.fillRect(0,0,w,h);
+ ctx.setTransform(scale,0,0,scale,(w-W*scale)/2,(h-H*scale)/2);ctx.lineCap='round';ctx.lineJoin='round';
+ const geometries=r.edges.map(e=>curveGeometry(Q,e.a,e.b,r.layout==='Layered',r.nodes[e.b].radius));
+ const paths=geometries.map(g=>new Path2D(g.path)),strength=new Float64Array(r.nodes.length),edgeState=[];
+ for(let i=0;i<r.edges.length;i++){const e=r.edges[i];ctx.globalAlpha=e.baseOpacity;ctx.strokeStyle=e.baseStroke;ctx.lineWidth=e.baseWidth;canvasDash(ctx,e.baseDash);ctx.stroke(paths[i])}
+ for(let i=0;i<r.edges.length;i++){
+  const e=r.edges[i],o=e.overlay,g=geometries[i],factor=eventFactor(weights,e.key);
+  let opacity=null;
+  if(o){
+   opacity=o.full*factor;const z=o.strength*factor;strength[e.a]=Math.max(strength[e.a],z);strength[e.b]=Math.max(strength[e.b],z);
+   ctx.globalAlpha=opacity;ctx.lineWidth=o.width;canvasDash(ctx,o.dash);let stroke=r.ink;
+   if(o.direction){const a=g.endpoints[o.direction==='backward'?1:0],b=g.endpoints[o.direction==='backward'?0:1];if(a[0]!==b[0]||a[1]!==b[1]){stroke=ctx.createLinearGradient(...a,...b);for(const [p,k] of [[0,.22],[.15,.29],[.35,.44],[.5,.62],[.65,.8],[.85,.96],[1,1]])stroke.addColorStop(p,canvasInk(r.ink,k))}}
+   ctx.strokeStyle=stroke;ctx.stroke(paths[i]);
+  }
+  edgeState.push({key:e.key,available:e.available,value:e.value,path:g.path,endpoints:g.endpoints,opacity,width:o?.width??null,direction:o?.direction??null,saturated:o?.saturated??false,current:!!o&&eventMode&&active.has(e.key)});
+ }
+ const order=[...r.nodes.keys()].sort((a,b)=>P[a][2]-P[b][2]||a-b),nodeState=[];
+ for(const i of order){
+  const n=r.nodes[i],[x,y]=Q[i],z=strength[i],radius=n.radius*(1+.24*z),opacity=n.baseOpacity*(eventMode?.20+.80*Math.sqrt(z):1);
+  ctx.beginPath();
+  if(n.shape==='circle')ctx.arc(x,y,radius,0,2*Math.PI);
+  else if(n.shape==='rect'){const rounding=Math.min(1.2,n.radius*.38)*(1+.24*z);if(ctx.roundRect)ctx.roundRect(x-radius,y-radius,2*radius,2*radius,rounding);else ctx.rect(x-radius,y-radius,2*radius,2*radius)}
+  else{const q=radius*1.2;ctx.moveTo(x,y-q);ctx.lineTo(x+q,y);ctx.lineTo(x,y+q);ctx.lineTo(x-q,y);ctx.closePath()}
+  ctx.globalAlpha=opacity*n.fillAlpha;ctx.fillStyle=n.fill;ctx.fill();ctx.globalAlpha=opacity;ctx.strokeStyle=n.stroke;ctx.lineWidth=(n.baseStroke+.44*z)*(1+.24*z);canvasDash(ctx,n.dash);ctx.stroke();
+  nodeState.push({id:n.id,shape:n.shape,x,y,metric:n.metric,emphasis:z});
+ }
+ ctx.globalAlpha=1;ctx.setLineDash([]);c.hidden=false;svg.style.visibility='hidden';
+ canvasLast={edges:edgeState,nodes:nodeState,mode:r.mode,delta:r.delta,domain:r.mode==='structure'?null:flowDomain(r.mode,r.delta)};
+ return true;
+}
+function cinemaSurface(){return !cinemaCanvas().hidden?'#cinema-canvas':'#atlas'}
+function cinemaEvidence(){return canvasLast}
+
 let cinemaFrame=null,cinemaOrigin=null,cinemaTime=0,cinemaPeriod=16,cinemaSnapshot=null;
 function cinemaStop(){if(cinemaFrame!==null)cancelAnimationFrame(cinemaFrame);cinemaFrame=null;cinemaOrigin=null;$('cinema-play').textContent='Play'}
 function setCinema(on){
  if(on===document.documentElement.classList.contains('cinema'))return;
- cinemaStop();stop();stopFlow();
+ cinemaStop();stop();stopFlow();hideCinemaCanvas();
  if(on){cinemaSnapshot={labels:$('labels').checked,arrows:$('arrows').checked,scope:$('flow-scope').value,selected,selectedEdgeKey,panel:!$('panel').hidden};$('labels').checked=false;$('arrows').checked=false;selected=-1;selectedEdgeKey=null;openPanel(false)}
  else if(cinemaSnapshot){$('labels').checked=cinemaSnapshot.labels;$('arrows').checked=cinemaSnapshot.arrows;$('flow-scope').value=cinemaSnapshot.scope;selected=cinemaSnapshot.selected;selectedEdgeKey=cinemaSnapshot.selectedEdgeKey;openPanel(cinemaSnapshot.panel);cinemaSnapshot=null}
  document.documentElement.classList.toggle('cinema',on);$('cinema-controls').hidden=!on;draw(false)
@@ -434,7 +510,8 @@ function seekCinema(seconds,period=16){
  const events=flowEvents(),p=presentationState(seconds,period,count,events.length);
  // Incomparable deltas have no event playback. Only actual recorded groups.
  if(events.length){$('flow-scope').value='sweep';flowEventIndex=p.event}else{$('flow-scope').value='all';flowEventIndex=0}
- yaw=p.yaw;pitch=p.pitch;zoom=p.zoom;panX=0;panY=0;draw(false);
+ yaw=p.yaw;pitch=p.pitch;zoom=p.zoom;panX=0;panY=0;
+ if(cinemaBackend==='canvas'&&document.documentElement.classList.contains('cinema')){try{if(!paintCinemaCanvas())draw(false)}catch(e){console.warn('Canvas presentation fallback',e);cinemaBackend='svg';$('cinema-backend').textContent='SVG';hideCinemaCanvas();draw(false)}}else{hideCinemaCanvas();draw(false)}
  return {time:seconds,observation:step()?.step??null,event:events.length?flowEventIndex:null,events:events.length,yaw,pitch,zoom,mode:$('flow-mode').value}
 }
 function cinemaPlay(){
@@ -443,7 +520,7 @@ function cinemaPlay(){
  const tick=now=>{if(cinemaOrigin===null)cinemaOrigin=now-cinemaTime*1000;seekCinema((now-cinemaOrigin)/1000,cinemaPeriod);cinemaFrame=requestAnimationFrame(tick)};
  $('cinema-play').textContent='Pause';cinemaFrame=requestAnimationFrame(tick)
 }
-$('cinema').onclick=()=>setCinema(true);$('cinema-exit').onclick=()=>setCinema(false);$('cinema-play').onclick=cinemaPlay;
+$('cinema').onclick=()=>setCinema(true);$('cinema-exit').onclick=()=>setCinema(false);$('cinema-play').onclick=cinemaPlay;$('cinema-backend').onclick=()=>setCinemaBackend(cinemaBackend==='svg'?'canvas':'svg');cinemaCanvas().addEventListener('pointerdown',()=>{cinemaStop();setCinemaBackend('svg')});
 
 function reset(){cinemaStop();stopFlow();flowEventIndex=0;selectedEdgeKey=null;yaw=.23;pitch=.08;zoom=1;panX=0;panY=0;selected=-1;$('node-search').value='';$('search-results').replaceChildren();$('focus-mode').value='all';$('depth-control').hidden=true;$('depth-start').value=0;openPanel(false);draw()}
 model.onchange=()=>{stop();stopFlow();$('flow-delta').value='absolute';$('flow-scope').value='all';stepIndex=0;stepUI();reset()};layout.onchange=()=>draw(false);$('node-search').oninput=searchNodes;$('focus-mode').onchange=()=>{$('depth-control').hidden=$('focus-mode').value!=='depth';draw(false)};$('depth-start').oninput=()=>draw(false);
@@ -469,12 +546,12 @@ window.injectLiveTelemetry=(stepNum,loss,nodeRecords,summary)=>{
  if(summary&&typeof summary==='object')arch().summary={...arch().summary,...summary};
  if(atEnd)stepIndex=t.length-1;stepUI();draw(false);meta(graph(),degree(graph()));if(selected>=0)inspectNode(selected)
 };$('reset').onclick=reset;$('arrows').onchange=()=>draw(false);$('labels').onchange=()=>draw(false);
-svg.addEventListener('pointerdown',e=>{cinemaStop();drag={x:e.clientX,y:e.clientY};wasDrag=false});
+svg.addEventListener('pointerdown',e=>{cinemaStop();if(!cinemaCanvas().hidden)setCinemaBackend('svg');drag={x:e.clientX,y:e.clientY};wasDrag=false});
 window.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>2){wasDrag=true;yaw+=dx*.009;pitch+=dy*.009;drag={x:e.clientX,y:e.clientY};draw(false)}});
 window.addEventListener('pointerup',()=>{drag=null;setTimeout(()=>wasDrag=false,0)});
 // Scale around the pointer in SVG user coordinates, including CSS scaling and letterboxing.
 svg.addEventListener('wheel',e=>{
- cinemaStop();e.preventDefault();
+ cinemaStop();if(!cinemaCanvas().hidden)setCinemaBackend('svg');e.preventDefault();
  const matrix=svg.getScreenCTM();if(!matrix)return;
  const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(matrix.inverse());
  const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?svg.clientHeight:1);
@@ -498,5 +575,5 @@ media.addEventListener('change',()=>{if($('theme').value==='system')setTheme()})
 window.addEventListener('resize',()=>draw(false));
 // The canvas can resize without a window resize (e.g. toolbar wrapping).
 if(typeof ResizeObserver!=='undefined'){const observer=new ResizeObserver(()=>{if(viewportWidth()!==W)draw(false)});observer.observe(svg)}
-window.cartography={draw,positions,graph,metric,loadData,analysisRows,flowValue,flowDomain,flowEvents,setCinema,seekCinema,cinemaStop};setTheme();
+window.cartography={draw,positions,graph,metric,loadData,analysisRows,flowValue,flowDomain,flowEvents,setCinema,seekCinema,cinemaStop,setCinemaBackend,cinemaSurface,cinemaEvidence};setTheme();
 try{const embedded=$('embedded-data').textContent.trim();if(window.__GRAPHYCO_DATA__)loadData(window.__GRAPHYCO_DATA__);else if(embedded)loadData(JSON.parse(embedded));else {loadData({architectures:{}});fetch('dynamic_flow_benchmark.json').then(r=>{if(!r.ok)throw Error('No report');return r.json()}).then(loadData).catch(()=>{})}}catch(e){$('empty').hidden=false;$('empty').textContent='Invalid report: '+e.message}

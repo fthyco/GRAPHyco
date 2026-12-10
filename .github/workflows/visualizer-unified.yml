@@ -135,7 +135,7 @@ jobs:
         run: |
           export PYTHONPATH="$PWD/src"
           command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
-          python demo/visual_max_export.py ../output/V5-smoke/workspace.html ../output/V6-smoke --smoke
+          python demo/visual_max_export.py ../output/V5-smoke/workspace.html ../output/V6-smoke --smoke --backend canvas
       - name: V7 — packaging readiness, explicit remaining acceptance gates
         if: github.ref_name == 'visual-max'
         run: |
@@ -148,7 +148,7 @@ jobs:
           export=json.loads((p/'V6-smoke/presentation.json').read_text())
           assert motion['retained_camera'] and motion['deterministic_seek'] and export['frames']==120
           assert training['steps']==2 and not training['full_gate_passed']
-          statuses={'V0':'pass','V1':'automated pass; visual review outstanding','V2':'retained SVG candidate; cross-backend comparison outstanding','V3':'presentation smoke passed','V4':'CPU measurements only; physical accelerated reference outstanding','V5':'smoke passed; full training requires GPU','V6':'smoke passed; canonical export outstanding','V7':'packaging smoke passed; consolidation and final approval outstanding'}
+          statuses={'V0':'pass','V1':'automated pass; visual review outstanding','V2':'SVG/Canvas 2D cinematic frame parity candidate passed; wider parity outstanding','V3':'presentation smoke passed','V4':'CPU SVG/Canvas comparisons recorded; physical accelerated reference outstanding','V5':'smoke passed; full training requires GPU','V6':'smoke passed; canonical export outstanding','V7':'packaging smoke passed; consolidation and final approval outstanding'}
           (p/'visual-max-status.json').write_text(json.dumps(statuses,indent=2))
           print(json.dumps(statuses,indent=2))
           PY
