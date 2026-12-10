@@ -83,6 +83,7 @@ function renderFlow(d,base,overlay,defs,focusNodes,edgeGeometry){
  const mode=$('flow-mode').value,delta=$('flow-delta').value;
  if(mode==='structure')return;
  const domain=flowDomain(mode,delta),events=flowEvents(),eventMode=$('flow-scope').value==='event'&&events.length>0,active=new Set(events[flowEventIndex]||[]);
+ if(mode!=='contribution'&&delta==='absolute'){const profile=element('linearGradient',{id:'flow-ink-profile'},defs);for(const [offset,alpha] of [[0,.5],[.15,.53],[.35,.63],[.5,.75],[.65,.87],[.85,.97],[1,1]])element('stop',{offset,'stop-color':palette.ink,'stop-opacity':alpha},profile)}
  for(const path of base.querySelectorAll('[data-edge]')){
   const i=+path.dataset.edge,[a,b]=d.edges[i],key=d.nodes[a]+'->'+d.nodes[b],v=flowValue(key,mode,delta),inside=!focusNodes||focusNodes.has(a)||focusNodes.has(b);
   path.setAttribute('data-flow-available',String(v!==null));path.setAttribute('opacity',inside?v===null?.33:.16:.035);
@@ -95,7 +96,7 @@ function renderFlow(d,base,overlay,defs,focusNodes,edgeGeometry){
   if(mode!=='contribution'&&delta==='absolute'){
    const geometry=edgeGeometry[i],a=geometry[mode==='backward'?1:0],b=geometry[mode==='backward'?0:1],id='flow-'+i;
    const gradient=element('linearGradient',{id,gradientUnits:'userSpaceOnUse',x1:a[0],y1:a[1],x2:b[0],y2:b[1]},defs);
-   for(const [offset,alpha] of [[0,.5],[.15,.53],[.35,.63],[.5,.75],[.65,.87],[.85,.97],[1,1]])element('stop',{offset,'stop-color':palette.ink,'stop-opacity':alpha},gradient);
+   gradient.setAttribute('href','#flow-ink-profile');gradient.setAttributeNS('http://www.w3.org/1999/xlink','xlink:href','#flow-ink-profile');
    stroke='url(#'+id+')'
   }
   element('path',{d:path.getAttribute('d'),fill:'none',stroke,'stroke-width':.25+1.25*z,'stroke-linecap':'round','stroke-dasharray':v<0?'5 2':'none',opacity,'data-flow-edge':key,'data-flow-value':v,'data-current':String(eventMode&&active.has(key)),'data-full-opacity':full,'pointer-events':'none'},overlay);
