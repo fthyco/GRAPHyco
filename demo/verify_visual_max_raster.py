@@ -11,11 +11,11 @@ def stats(x):
 
 def timing(page,backend,seconds=10):
     raw=page.evaluate("""({backend,seconds})=>new Promise(resolve=>{
-      const intervals=[],work=[];let start,last;
+      const intervals=[],work=[],visibility=[];let start,last;
       function tick(now){if(start===undefined){start=last=now}else{intervals.push(now-last);last=now}
-        const t=performance.now();if(backend!=='idle')cartography.seekCinema((now-start)/1000);
+        visibility.push({state:document.visibilityState,focused:document.hasFocus()});const t=performance.now();if(backend!=='idle')cartography.seekCinema((now-start)/1000);
         work.push(performance.now()-t);
-        if(now-start<seconds*1000)requestAnimationFrame(tick);else resolve({intervals,work})
+        if(now-start<seconds*1000)requestAnimationFrame(tick);else resolve({intervals,work,visibility})
       }requestAnimationFrame(tick)
     })""",{"backend":backend,"seconds":seconds})
     a=stats(raw["intervals"]);b=stats(raw["work"]);late=sum(x>25 for x in raw["intervals"])/len(raw["intervals"])
@@ -43,7 +43,9 @@ def main():
     p.add_argument("--hardware",action="store_true",help="Use browser-native graphics configuration; reject known software WebGL renderers")
     p.add_argument("--headed",action="store_true",help="Use a real desktop browser window (requires graphical session)")
     p.add_argument("--repeats",type=int,default=1,help="Independent ten-second timing intervals per backend")
+    p.add_argument("--angle",choices=["auto","gl","vulkan"],default="auto",help="Native ANGLE backend; software fallback is rejected")
     a=p.parse_args()
+    if a.angle!="auto" and not a.hardware:p.error("--angle requires --hardware")
     if a.repeats<1:p.error("--repeats must be positive")
     if a.headed and not a.hardware:p.error("--headed requires --hardware")
     o=a.output.resolve();o.mkdir(parents=True,exist_ok=True)
@@ -61,13 +63,26 @@ def main():
         print("Raster diagnostic:",stage,flush=True)
     checkpoint("initializing")
     with sync_playwright() as pw:
-        args=["--no-sandbox"] if not a.hardware else []
+        args=["--no-sandbox"] if not a.hardware else ["--enable-gpu"]
         if not a.hardware:args+=["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"]
-        browser=pw.chromium.launch(headless=not a.headed,args=args)
+        elif a.angle!="auto":args+=["--use-gl=angle","--use-angle="+a.angle]
+        if a.hardware:
+            args+=["--disable-background-timer-throttling","--disable-renderer-backgrounding","--disable-backgrounding-occluded-windows"]
+        result["host"]["explicit_browser_args"]=args
+        # Use the full Chromium browser (new headless), not the legacy
+        # headless shell, for the native configuration only.
+        browser=pw.chromium.launch(headless=not a.headed,args=args,**({"channel":"chromium"} if a.hardware else {}))
         result["host"]["browser_version"]=browser.version
         page=browser.new_page(viewport={"width":1920,"height":1080},device_scale_factor=1,reduced_motion="reduce")
         errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
         page.goto(a.html.resolve().as_uri());page.wait_for_selector("[data-node]")
+        if a.hardware:
+            # Check the actual renderer before spending time on all trials.
+            preflight=page.evaluate("""()=>{const c=document.createElement('canvas'),g=c.getContext('webgl2');if(!g)return {available:false};const d=g.getExtension('WEBGL_debug_renderer_info');return {available:true,unmasked:d?g.getParameter(d.UNMASKED_RENDERER_WEBGL):null,visibility:document.visibilityState,focused:document.hasFocus()}}""")
+            checkpoint("native renderer preflight",native_preflight=preflight)
+            print("Native renderer:",preflight,flush=True)
+            name=preflight.get("unmasked") or ""
+            assert preflight["available"] and name and not any(x in name.lower() for x in ("swiftshader","llvmpipe","softpipe","software","lavapipe","basic render","swrast")),("Native preflight failed",preflight)
         page.select_option("#theme","dark");page.select_option("#flow-mode","forward")
         page.evaluate("()=>cartography.setCinema(true)")
         result["idle"]=measure(page,"idle")
