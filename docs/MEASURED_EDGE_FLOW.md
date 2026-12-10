@@ -1,6 +1,6 @@
 # Measured Edge Flow — implementation contract
 
-Status: proposed production specification; local CPU proof of concept, not merged runtime functionality.
+Status: proposed production specification; local CPU proof of concept, not merged runtime functionality. The versioned compatibility and scientific freeze in [VISUALIZER_P0_CONTRACT.md](VISUALIZER_P0_CONTRACT.md) governs historical reports and new implementation. Continuous line rendering supersedes earlier particle concepts.
 
 ## Semantics
 
@@ -16,7 +16,7 @@ Each trajectory observation contains step, loss if measured, topology reference,
 
 Default layout Layered; alternative layouts remain selectable. One compact responsive toolbar. Fit aspect ratio without distortion. Levels: full graph, depth focus, neighborhood, edge inspector, future verified hierarchical module grouping. Preserve all original endpoints in the detailed view. For real hierarchy aggregation, report member counts and the exact aggregation rule; never present a containment edge as tensor dataflow.
 
-Use separate controls for training step and within-step event. Forward pulse source to consumer; backward pulse consumer to source. Animate only recorded nonzero events. Zero is measured, missing is dashed/unavailable; an unsupported edge has no pulse. Contribution is static magnitude, no invented direction. Node color and size encode explicitly selected metrics; edge width/color encode measured magnitude with an identified fixed per-report scale and legend. Playback duration and interpolation are display conventions, not execution speed. Same payload, event index, interpolation fraction, layout and camera yield the same frame. Live mode must freeze a declared scale or explicitly announce a scale change. Keep normalized scale independent of selected step or focus; maintain exact raw values in inspector. No synthetic jitter or inferred edge values from node metrics.
+Use separate controls for training step and within-step event. Forward gradient convention source to consumer; backward reverses the convention. Emphasize the complete measured line for recorded nonzero events, never a moving particle. Zero is measured, missing is dashed/unavailable; an unsupported edge has no measured overlay. Contribution is static magnitude, no invented direction. Node color and size encode explicitly selected metrics; edge width/color encode measured magnitude with an identified fixed per-report scale and legend. Playback duration and interpolation are display conventions, not execution speed. Same payload, event index, interpolation fraction, layout and camera yield the same frame. Live mode must freeze a declared scale or explicitly announce a scale change. Keep normalized scale independent of selected step or focus; maintain exact raw values in inspector. No synthetic jitter or inferred edge values from node metrics.
 
 ## Validation gates before production
 
