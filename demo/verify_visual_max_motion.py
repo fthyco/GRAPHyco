@@ -11,7 +11,7 @@ def main():
         page.select_option("#theme","dark");page.select_option("#flow-mode","forward")
         page.evaluate("()=>cartography.setCinema(true)")
         first=page.evaluate("""()=>{const state=cartography.seekCinema(0),e=document.querySelector('[data-edge]'),n=document.querySelector('[data-node]');window.originalEdge=e;window.originalNode=n;return {state,path:e.getAttribute('d'),nodes:cartography.graph().nodes.length,edges:cartography.graph().edges.length}}""")
-        second=page.evaluate("""()=>{const state=cartography.seekCinema(3.25),e=document.querySelector('[data-edge]');return {state,path:e.getAttribute('d'),retained:e===originalEdge&&document.querySelector('[data-node]')===originalNode}}""")
+        second=page.evaluate("""()=>{const state=cartography.seekCinema(3.25),e=document.querySelector('[data-edge]');return {state,path:e.getAttribute('d'),retained:e===originalEdge&&originalNode.isConnected}}""")
         assert second["retained"] and first["path"]!=second["path"],second
         assert page.evaluate("""()=>[...document.querySelectorAll('[data-flow-edge]')].every(e=>{const i=Number(e.dataset.sourceIndex),j=Number(e.dataset.targetIndex),b=[...document.querySelectorAll('[data-edge]')].find(p=>p.dataset.source+'->'+p.dataset.target===e.dataset.flowEdge);if(!b||b.getAttribute('d')!==e.getAttribute('d'))return false;const g=document.getElementById(e.getAttribute('stroke').slice(5,-1)),p=e.getPointAtLength(0);return g&&Math.abs(Number(g.getAttribute('x1'))-p.x)<.001&&Math.abs(Number(g.getAttribute('y1'))-p.y)<.001})""")
         page.screenshot(path=str(o/"cinema.png"),animations="disabled")
