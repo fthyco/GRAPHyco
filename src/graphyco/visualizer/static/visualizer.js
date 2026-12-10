@@ -3,6 +3,7 @@
 const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg';
 const svg=$('atlas'), model=$('model'), layout=$('layout');
 let DATA={architectures:{},step_trajectories:{}}, keys=[], cache=null, stepIndex=0, timer=null;
+let flowTimer=null,flowEventIndex=0,flowDomains=new Map(),selectedEdgeKey=null;
 const liveStarted=new Set(), MAX_LIVE=256, own=(o,k)=>o!=null&&Object.prototype.hasOwnProperty.call(o,k);
 const finite=v=>typeof v==='number'&&Number.isFinite(v)?v:null;
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
@@ -24,6 +25,86 @@ function measurement(rec,flat,nested,alias){
  }
  if(alias&&own(r,alias))return finite(r[alias]);
  return finite(r[nested]?.rms)
+}
+function flowSeries(){const t=trajectory();return t.length?t:[arch()]}
+function flowKind(row){const c=row?.flow_contract||DATA.flow_contract||{};if(c.schema==='graphyco.measured-edge-flow.v1'&&c.capture_mode==='isolated_eval_fx_replay')return 'replay';if(c.weights&&c.training_observations&&c.probe_observations)return 'archived';return 'legacy'}
+function flowRaw(row,key,mode){
+ const g=row?.static_graph||arch().static_graph;
+ if(g?.provenance?.graph_kind!=='fx_symbolic_trace')return null;
+ const kind=flowKind(row);
+ if(kind!=='legacy'){const r=lookup(row?.edge_flow,key);return r?.observed?.[mode]===true?finite(r[mode+'_rms']):null}
+ if(mode!=='backward')return null;
+ const r=lookup(row?.edges,key);
+ if(typeof r==='number')return finite(r);
+ return r?.non_finite_fraction>0?null:finite(r?.rms);
+}
+function sameComparison(a,b,key,mode){
+ const kind=flowKind(a);if(kind!==flowKind(b)||kind==='legacy')return false;
+ const ar=lookup(a?.edge_flow,key),br=lookup(b?.edge_flow,key);
+ if(!ar||!br||JSON.stringify(ar.shape)!==JSON.stringify(br.shape)||ar.numel!==br.numel)return false;
+ if(kind==='replay'){
+  const ac=a.flow_contract,bc=b.flow_contract;
+  return !!ac?.comparison_id&&ac.comparison_id===bc?.comparison_id&&ac.dtype===bc.dtype&&ac.input_sha256===bc.input_sha256&&JSON.stringify(ac.input_shape)===JSON.stringify(bc.input_shape)&&JSON.stringify(ar.port_ids)===JSON.stringify(br.port_ids)
+ }
+ // Historical demo delta describes observations in one recorded series; it
+ // is not a model-only change for varying training batches.
+ return kind==='archived'
+}
+function flowValue(key,mode,comparison='absolute',index=stepIndex){
+ const t=flowSeries(),row=t[index]||t[0],v=flowRaw(row,key,mode);
+ if(v===null||comparison==='absolute')return v;
+ const baseline=t[comparison==='first'?0:Math.max(0,index-1)];
+ if(!sameComparison(row,baseline,key,mode))return null;
+ const base=flowRaw(baseline,key,mode);return base===null?null:v-base
+}
+function flowDomain(mode,comparison){
+ const key=graph().name+'|'+mode+'|'+comparison;
+ if(flowDomains.has(key))return flowDomains.get(key);
+ const positive=[],t=flowSeries();
+ for(let i=0;i<t.length;i++){
+  const row=t[i],keys=Object.keys(row.edge_flow||row.edges||{});
+  for(const edge of keys){const v=flowValue(edge,mode,comparison,i);if(v!==null&&Math.abs(v)>0)positive.push(Math.abs(v))}
+ }
+ positive.sort((a,b)=>a-b);const d={max:positive.at(-1)||0,k:positive[Math.max(0,Math.floor((positive.length-1)*.1))]||1};flowDomains.set(key,d);return d
+}
+function flowFraction(v,d){return !d.max||v===null?0:Math.min(1,Math.log1p(Math.abs(v)/d.k)/Math.log1p(d.max/d.k))}
+function flowEvents(){const m=$('flow-mode').value;if($('flow-delta').value!=='absolute'||!['forward','backward'].includes(m))return [];const row=step()||arch();return flowKind(row)==='legacy'?[]:Array.isArray(row.flow_events?.[m])?row.flow_events[m]:[]}
+function stopFlow(){if(flowTimer!==null)clearInterval(flowTimer);flowTimer=null;$('flow-play').textContent='▶ Event'}
+function updateFlowUI(){
+ const mode=$('flow-mode').value,delta=$('flow-delta').value,events=flowEvents(),eventMode=$('flow-scope').value==='event'&&events.length>0;
+ flowEventIndex=Math.min(flowEventIndex,Math.max(0,events.length-1));
+ $('flow-delta').hidden=mode==='structure'||flowKind(step()||arch())==='legacy'||flowSeries().length<2;
+ $('flow-scope').hidden=!events.length;$('flow-event').hidden=$('flow-play').hidden=!eventMode;$('flow-event').max=Math.max(0,events.length-1);$('flow-event').value=flowEventIndex;
+ const status=$('flow-status');status.hidden=mode==='structure';if(mode==='structure')return;
+ const d=flowDomain(mode,delta),kind=flowKind(step()||arch()),observed=svg.querySelectorAll('[data-flow-available="true"]').length,all=graph().edges.length;
+ status.textContent=(kind==='replay'?'Isolated diagnostic replay':kind==='archived'?'Archived paired diagnostic / training observations':'Legacy backward-only telemetry')+' · '+observed+'/'+all+' observed · fixed soft-log max '+fvalue(d.max)+(delta==='absolute'?' · dashed base: unavailable':' · signed delta: solid +, dashed −; incomparable: unavailable')+(eventMode?' · event '+(flowEventIndex+1)+'/'+events.length+' (order only)':'');
+}
+function renderFlow(d,base,overlay,defs,focusNodes){
+ const mode=$('flow-mode').value,delta=$('flow-delta').value;
+ if(mode==='structure')return;
+ const domain=flowDomain(mode,delta),events=flowEvents(),eventMode=$('flow-scope').value==='event'&&events.length>0,active=new Set(events[flowEventIndex]||[]);
+ for(const path of base.querySelectorAll('[data-edge]')){
+  const i=+path.dataset.edge,[a,b]=d.edges[i],key=d.nodes[a]+'->'+d.nodes[b],v=flowValue(key,mode,delta),inside=!focusNodes||focusNodes.has(a)||focusNodes.has(b);
+  path.setAttribute('data-flow-available',String(v!==null));path.setAttribute('opacity',inside?v===null?.33:.16:.035);
+  path.setAttribute('stroke-dasharray',v===null?'2 4':'none');path.setAttribute('marker-end','none');
+  if(v===null)continue;
+  path.setAttribute('data-flow-value',String(v));
+  if(v===0)continue;
+  const z=flowFraction(v,domain),full=(.12+.66*z)*(inside?1:.045),opacity=full*(eventMode&&!active.has(key)?.065:1);
+  let stroke=palette.ink;
+  if(mode!=='contribution'&&delta==='absolute'){
+   const len=path.getTotalLength(),a=path.getPointAtLength(mode==='backward'?len:0),b=path.getPointAtLength(mode==='backward'?0:len),id='flow-'+i;
+   const gradient=element('linearGradient',{id,gradientUnits:'userSpaceOnUse',x1:a.x,y1:a.y,x2:b.x,y2:b.y},defs);
+   for(const [offset,alpha] of [[0,.5],[.15,.53],[.35,.63],[.5,.75],[.65,.87],[.85,.97],[1,1]])element('stop',{offset,'stop-color':palette.ink,'stop-opacity':alpha},gradient);
+   stroke='url(#'+id+')'
+  }
+  element('path',{d:path.getAttribute('d'),fill:'none',stroke,'stroke-width':.25+1.25*z,'stroke-linecap':'round','stroke-dasharray':v<0?'5 2':'none',opacity,'data-flow-edge':key,'data-flow-value':v,'data-current':String(eventMode&&active.has(key)),'data-full-opacity':full,'pointer-events':'none'},overlay);
+ }
+}
+function paintFlowEvents(){
+ const events=flowEvents(),active=new Set(events[flowEventIndex]||[]),eventMode=$('flow-scope').value==='event'&&events.length>0;
+ for(const e of svg.querySelectorAll('[data-flow-edge]')){e.dataset.current=String(eventMode&&active.has(e.dataset.flowEdge));e.setAttribute('opacity',Number(e.dataset.fullOpacity)*(eventMode&&!active.has(e.dataset.flowEdge)?.065:1))}
+ updateFlowUI()
 }
 function scopedEvaluation(kind){
  const s=step(),a=arch(),key=kind+'_evaluation';
@@ -85,7 +166,12 @@ function force(d,dim){
 }
 function stop(){if(timer!==null)clearInterval(timer);timer=null;$('btn-play').textContent='▶'}
 function stepUI(){const t=trajectory(),s=step();$('playback').hidden=!t.length;$('step-slider').max=Math.max(0,t.length-1);$('step-slider').value=stepIndex;$('step-display').textContent=s?'t='+fvalue(s.step)+(finite(s.loss)!==null?' · L='+fvalue(s.loss):''):''}
-function setStep(i){const t=trajectory();const selectedId=graph().nodes[selected];stepIndex=Math.max(0,Math.min(t.length-1,i));selected=graph().nodes.indexOf(selectedId);stepUI();draw(false);meta(graph(),degree(graph()));if(selected>=0)inspectNode(selected)}
+function setStep(i){
+ const t=trajectory(),selectedId=graph().nodes[selected],before=new Map([...svg.querySelectorAll('[data-flow-edge]')].map(e=>[e.dataset.flowEdge,{opacity:getComputedStyle(e).opacity,width:e.getAttribute('stroke-width')}]));
+ stopFlow();flowEventIndex=0;stepIndex=Math.max(0,Math.min(t.length-1,i));selected=graph().nodes.indexOf(selectedId);stepUI();draw(false);meta(graph(),degree(graph()));
+ if(!matchMedia('(prefers-reduced-motion: reduce)').matches)for(const e of svg.querySelectorAll('[data-flow-edge]')){const old=before.get(e.dataset.flowEdge);if(old)e.animate([{opacity:old.opacity,strokeWidth:old.width},{opacity:e.getAttribute('opacity'),strokeWidth:e.getAttribute('stroke-width')}],{duration:300,easing:'ease-in-out'})}
+ if(selected>=0)inspectNode(selected);else if(selectedEdgeKey){const d=graph(),idx=d.edges.findIndex(([a,b])=>d.nodes[a]+'->'+d.nodes[b]===selectedEdgeKey);if(idx>=0)inspectEdge(idx,false);else selectedEdgeKey=null}
+}
 function validateReport(data){
  if(!data||typeof data.architectures!=='object'||Array.isArray(data.architectures)||data.architectures===null)throw Error('Expected GRAPHyco architectures object');
  const validGraph=g=>{if(!g||typeof g!=='object'||!g.nodes||typeof g.nodes!=='object'||Array.isArray(g.nodes)||!Array.isArray(g.edges))throw Error('Invalid graph');const ids=new Set(Object.keys(g.nodes));for(const e of g.edges)if(!e||!ids.has(e.source)||!ids.has(e.target))throw Error('Invalid edge endpoint')};
@@ -93,7 +179,7 @@ function validateReport(data){
 }
 function loadData(data){
  validateReport(data);
- stop();DATA=data;keys=Object.keys(data.architectures);cache=null;liveStarted.clear();model.replaceChildren();
+ stop();stopFlow();flowDomains.clear();selectedEdgeKey=null;$('flow-mode').value='structure';$('flow-delta').value='absolute';$('flow-scope').value='all';DATA=data;keys=Object.keys(data.architectures);cache=null;liveStarted.clear();model.replaceChildren();
  keys.forEach((name,i)=>{const opt = document.createElement('option');opt.value=i;opt.textContent = name;model.append(opt)});
  const params=new URLSearchParams(location.search),requested=keys.indexOf(params.get('arch'));if(requested>=0)model.value=requested;
  const mode=params.get('mode');if([...$('metric').options].some(o=>o.value===mode))$('metric').value=mode;
@@ -136,7 +222,7 @@ function projection(p){
 function graph(){return graphData()}
 function focusSet(d){const mode=$('focus-mode').value;if(mode==='depth'){const start=Number($('depth-start').value);return new Set(d.depth.flatMap((v,i)=>v>=start&&v<start+12?[i]:[]))}if(mode==='neighbors'&&selected>=0){const ids=new Set([selected]);for(const [a,b] of d.edges){if(a===selected)ids.add(b);if(b===selected)ids.add(a)}return ids}return null}
 function searchNodes(){const q=$('node-search').value.trim().toLowerCase(),r=$('search-results');r.replaceChildren();if(!q){selected=-1;draw(false);inspectNode(-1);return}const d=graph();const matches=d.nodes.map((n,i)=>[n,i]).filter(([n,i])=>n.toLowerCase().includes(q)||String(d.details[i].name||'').toLowerCase().includes(q));for(const [n,i] of matches.slice(0,20)){const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>choose(i);r.append(b)}if(!matches.length)r.textContent='No matching node.'}
-function choose(i){selected=i;openPanel(true);draw(false);inspectNode(i)}
+function choose(i){selectedEdgeKey=null;selected=i;openPanel(true);draw(false);inspectNode(i)}
 // Render Python-computed metrics with their full original values and explicit scope.
 function analysisRows(){
  const a=arch(),se=scopedEvaluation('static'),de=scopedEvaluation('dynamic');
@@ -179,17 +265,21 @@ function renderAnalysis(){
   panel.append(section);
  }
 }
-function inspectEdge(i){
+function inspectEdge(i,redraw=true){
  const d=graph(),pair=d.edges[i];if(!pair)return;
  const [a,b]=pair,k=d.nodes[a]+'->'+d.nodes[b],info=$('inspect'),row=step(),legacy=row?lookup(row.edges,k):lookup(arch().edges,k);
- selected=-1;openPanel(true);draw(false);info.replaceChildren();
+ selected=-1;selectedEdgeKey=k;openPanel(true);if(redraw)draw(false);info.replaceChildren();
  const title=document.createElement('b');title.textContent=d.nodes[a]+' → '+d.nodes[b];info.append(title);
  addValue(info,'Edge type',d.edgeDetails[i]?.edge_type);
  addValue(info,'Graph semantics',d.origin.edge_semantics||d.kind);
  addValue(info,'Backward RMS (legacy)',d.kind==='fx_symbolic_trace'?(finite(legacy)??finite(legacy?.rms)):null);
  addValue(info,'Observation',row?.step);
  const dyn=scopedEvaluation('dynamic');addValue(info,'Attenuation ('+dyn.scope+')',lookup(dyn.value.attenuation??(row?.dynamic_evaluation?null:arch().attenuation),k)??null);
- addValue(info,'Forward / contribution','Unavailable unless measured');
+ const measured=lookup((row||arch()).edge_flow,k);
+ for(const m of ['forward','backward','contribution'])addValue(info,m+' RMS',flowRaw(row||arch(),k,m));
+ addValue(info,'Capture mode',flowKind(row||arch()));addValue(info,'Measured shape',measured?.shape??null);addValue(info,'Measured status',measured?.status??null);addValue(info,'Aggregation',measured?.aggregation??null);
+ if($('flow-mode').value!=='structure'&&$('flow-delta').value!=='absolute')addValue(info,'Signed difference',flowValue(k,$('flow-mode').value,$('flow-delta').value));
+ const ports=(row||arch()).edge_ports;addValue(info,'Port records',measured?.port_ids?.map(id=>lookup(ports,id))??null);
 }
 function temporalPlot(parent,nid){
  const rows=trajectory(),series=rows.map((r,i)=>({step:finite(r.step),index:i,record:lookup(r.nodes||r.node_records,nid)}));
@@ -241,7 +331,7 @@ function meta(d,k){
 function draw(refresh=true){
  W=Math.max(320,Math.min(2400,(svg.clientWidth/Math.max(1,svg.clientHeight))*H));svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
  const d=graph(),k=degree(d),m=layout.value,layered=m==='Layered',n=d.nodes.length,md=Math.max(...d.depth,1);
- if(!n){svg.replaceChildren();element('rect',{width:W,height:H,fill:palette.paper});if(refresh)meta(d,k);return}
+ if(!n){svg.replaceChildren();element('rect',{width:W,height:H,fill:palette.paper});updateFlowUI();if(refresh)meta(d,k);return}
  const focusNodes=focusSet(d);$('depth-start').max=Math.max(0,...d.depth);const P=positions(d,m).map(projection),mode=$('metric').value,values=d.nodes.map(nid=>metric(nid,mode)),maxValue=values.reduce((m,v)=>typeof v==='number'?Math.max(m,Math.abs(v)):m,0);
  const xmin=Math.min(...P.map(v=>v[0])),xmax=Math.max(...P.map(v=>v[0])),ymin=Math.min(...P.map(v=>v[1])),ymax=Math.max(...P.map(v=>v[1]));
  const scale=Math.min((W*.72)/Math.max(.1,xmax-xmin),(H*.87)/Math.max(.1,ymax-ymin))*zoom, cx=(xmax+xmin)/2,cy=(ymax+ymin)/2;
@@ -249,12 +339,13 @@ function draw(refresh=true){
  const Q=P.map(([x,y])=>screen(x,y));
  svg.replaceChildren();element('rect',{width:W,height:H,fill:palette.paper});const defs=element('defs');const marker=element('marker',{id:'arrow',markerWidth:4,markerHeight:4,refX:3,refY:2,orient:'auto',markerUnits:'userSpaceOnUse'},defs);element('path',{d:'M0 0 L4 2 L0 4',fill:'none',stroke:palette.edge,'stroke-width':.65},marker);
 
- const guides=element('g',{'aria-label':'Depth annotation guides'}), eg=element('g',{'aria-label':'Directed edges'}), ng=element('g',{'aria-label':'Graph nodes'}), lg=element('g',{'aria-label':'Node annotations'});
+ const guides=element('g',{'aria-label':'Depth annotation guides'}), eg=element('g',{'aria-label':'Directed edges'}), fg=element('g',{'aria-label':'Measured continuous lines'}), ng=element('g',{'aria-label':'Graph nodes'}), lg=element('g',{'aria-label':'Node annotations'});
  if(layered&&$('labels').checked){
   const step=Math.max(1,Math.ceil(md/12));
   for(let dep=0;dep<=md;dep+=step){const v=projection([.92*Math.sin(Math.PI*dep/md),0,1-2*dep/md]);const [x,y]=screen(v[0],v[1]);element('line',{x1:54,y1:y,x2:x-8,y2:y,stroke:palette.guide,'stroke-width':.45,'stroke-dasharray':'2 5'},guides);txt(26,y+3,'D'+String(dep).padStart(3,'0'),{'font-size':8},guides)}
  }
  d.edges.forEach(([a,b],i)=>{const [x1,y1]=Q[a],[x2,y2]=Q[b],span=Math.abs(d.depth[b]-d.depth[a]),r=Math.min(5.2,1.6+.65*Math.sqrt(k[b])),dist=Math.hypot(x2-x1,y2-y1)||1;let tx=x2-(x2-x1)*r/dist,ty=y2-(y2-y1)*r/dist;const bend=layered?Math.min(190,Math.abs(y2-y1)*.33):0;const path=a===b?'M '+x1+' '+(y1-r)+' C '+(x1+25)+' '+(y1-30)+' '+(x1+25)+' '+(y1+30)+' '+x1+' '+(y1+r):'M '+x1+' '+y1+' Q '+((x1+x2)/2-bend)+' '+((y1+y2)/2)+' '+tx+' '+ty;const focus=selected>=0&&(a===selected||b===selected);const edgeEl=element('path',{d:path,fill:'none',stroke:focus?palette.focus:palette.edge,'stroke-width':focus?1.35:n>250?.48:n>60?.65:.9,opacity:focusNodes&&!focusNodes.has(a)&&!focusNodes.has(b)?.04:focus?.95:n>250?.36:n>60?.55:.8,'marker-end':$('arrows').checked?'url(#arrow)':'none','data-edge':i,'data-source':d.nodes[a],'data-target':d.nodes[b]},eg);edgeEl.style.cursor='pointer';edgeEl.addEventListener('click',e=>{if(!wasDrag){e.stopPropagation();inspectEdge(i)}});const title=element('title',{},edgeEl);title.textContent=d.nodes[a]+' → '+d.nodes[b]});
+ renderFlow(d,eg,fg,defs,focusNodes);updateFlowUI();
  const ordering=[...d.nodes.keys()].sort((a,b)=>P[a][2]-P[b][2]||a-b);
  ordering.forEach(i=>{const [x,y]=Q[i],purpose=d.details[i].purpose,r=Math.min(5.2,1.6+.65*Math.sqrt(k[i])),attr={fill:palette.paper,stroke:palette.ink,'stroke-width':selected===i?2: .9,'data-node':d.nodes[i],class:'nodeitem'+(selected===i?' selected':''),opacity:focusNodes&&!focusNodes.has(i)?.15:1};let el;if(purpose==='placeholder'||purpose==='output')el=element('path',{...attr,d:'M'+x+' '+(y-r*1.2)+' L'+(x+r*1.2)+' '+y+' L'+x+' '+(y+r*1.2)+' L'+(x-r*1.2)+' '+y+' Z'},ng);else if(d.kind!=='module_hierarchy'&&purpose!=='call_module')el=element('rect',{...attr,x:x-r,y:y-r,width:2*r,height:2*r},ng);else el=element('circle',{...attr,cx:x,cy:y,r},ng);const value=values[i];if(mode!=='structure'){if(value===null){el.setAttribute('stroke-dasharray','2 2')}else if(mode==='type'){el.setAttribute('data-metric',String(value));el.setAttribute('fill',palette.ink);el.setAttribute('fill-opacity',({'Type I':.9,'Type II':.35,'Type III':.65,'Type IV':.1}[value]??.1));el.setAttribute('stroke-dasharray',({'Type I':'none','Type II':'1 2','Type III':'4 2','Type IV':'2 1 1 1'}[value]));el.setAttribute('data-category',value)}else{el.setAttribute('data-metric',String(value));el.setAttribute('fill',palette.ink);el.setAttribute('fill-opacity',String(maxValue?Math.min(1,Math.abs(value)/maxValue):0))}}const t=element('title',{},el);t.textContent=d.nodes[i]+' · degree '+k[i]+' · depth '+d.depth[i]+(mode==='structure'?'':' · '+fvalue(value));el.addEventListener('click',e=>{if(!wasDrag){e.stopPropagation();choose(i)}})});
  if($('labels').checked){
@@ -265,12 +356,17 @@ function draw(refresh=true){
  if(refresh)meta(d,k)
 }
 
-function reset(){yaw=.23;pitch=.08;zoom=1;panX=0;panY=0;selected=-1;$('node-search').value='';$('search-results').replaceChildren();$('focus-mode').value='all';$('depth-control').hidden=true;$('depth-start').value=0;openPanel(false);draw()}
-model.onchange=()=>{stop();stepIndex=0;stepUI();reset()};layout.onchange=()=>draw(false);$('node-search').oninput=searchNodes;$('focus-mode').onchange=()=>{$('depth-control').hidden=$('focus-mode').value!=='depth';draw(false)};$('depth-start').oninput=()=>draw(false);
+function reset(){stopFlow();flowEventIndex=0;selectedEdgeKey=null;yaw=.23;pitch=.08;zoom=1;panX=0;panY=0;selected=-1;$('node-search').value='';$('search-results').replaceChildren();$('focus-mode').value='all';$('depth-control').hidden=true;$('depth-start').value=0;openPanel(false);draw()}
+model.onchange=()=>{stop();stopFlow();$('flow-delta').value='absolute';$('flow-scope').value='all';stepIndex=0;stepUI();reset()};layout.onchange=()=>draw(false);$('node-search').oninput=searchNodes;$('focus-mode').onchange=()=>{$('depth-control').hidden=$('focus-mode').value!=='depth';draw(false)};$('depth-start').oninput=()=>draw(false);
 $('metric').onchange=()=>{draw(false);if(selected>=0)inspectNode(selected)};
+$('flow-mode').onchange=()=>{stop();stopFlow();flowEventIndex=0;$('flow-delta').value='absolute';$('flow-scope').value='all';$('metric').value=$('flow-mode').value==='forward'?'activation':$('flow-mode').value==='backward'?'gradient':'structure';draw(false)};
+$('flow-delta').onchange=()=>{stopFlow();$('flow-scope').value='all';flowEventIndex=0;draw(false)};
+$('flow-scope').onchange=()=>{stop();stopFlow();paintFlowEvents()};
+$('flow-event').oninput=()=>{stop();stopFlow();flowEventIndex=Number($('flow-event').value);paintFlowEvents()};
+$('flow-play').onclick=()=>{if(flowTimer!==null){stopFlow();return}stop();const events=flowEvents();if(!events.length)return;$('flow-scope').value='event';if(flowEventIndex>=events.length-1)flowEventIndex=0;paintFlowEvents();$('flow-play').textContent='Ⅱ Event';flowTimer=setInterval(()=>{if(flowEventIndex>=events.length-1){stopFlow();return}flowEventIndex++;paintFlowEvents()},340)};
 $('step-slider').oninput=()=>{stop();setStep(Number($('step-slider').value))};
 $('btn-prev').onclick=()=>{stop();setStep(stepIndex-1)};$('btn-next').onclick=()=>{stop();setStep(stepIndex+1)};
-$('btn-play').onclick=()=>{if(timer!==null){stop();return}if(trajectory().length<2)return;$('btn-play').textContent='Ⅱ';timer=setInterval(()=>setStep((stepIndex+1)%trajectory().length),750)};
+$('btn-play').onclick=()=>{stopFlow();$('flow-scope').value='all';paintFlowEvents();if(timer!==null){stop();return}if(trajectory().length<2)return;$('btn-play').textContent='Ⅱ';timer=setInterval(()=>setStep((stepIndex+1)%trajectory().length),750)};
 $('load').onclick=()=>$('json-input').click();$('json-input').onchange=async()=>{const file=$('json-input').files[0];if(!file)return;try{loadData(JSON.parse(await file.text()))}catch(e){$('empty').hidden=false;$('empty').textContent='Invalid report: '+e.message}finally{$('json-input').value=''}};
 window.injectLiveTelemetry=(stepNum,loss,nodeRecords,summary)=>{
  const name=keys[+model.value];if(name===undefined)return;
@@ -310,5 +406,5 @@ $('theme').onchange=()=>{try{localStorage.setItem('graphyco-theme',$('theme').va
 try{const saved=localStorage.getItem('graphyco-theme');if(['system','light','dark'].includes(saved))$('theme').value=saved}catch(e){}
 media.addEventListener('change',()=>{if($('theme').value==='system')setTheme()});
 window.addEventListener('resize',()=>draw(false));
-window.cartography={draw,positions,graph,metric,loadData,analysisRows};setTheme();
+window.cartography={draw,positions,graph,metric,loadData,analysisRows,flowValue,flowDomain,flowEvents};setTheme();
 try{const embedded=$('embedded-data').textContent.trim();if(window.__GRAPHYCO_DATA__)loadData(window.__GRAPHYCO_DATA__);else if(embedded)loadData(JSON.parse(embedded));else {loadData({architectures:{}});fetch('dynamic_flow_benchmark.json').then(r=>{if(!r.ok)throw Error('No report');return r.json()}).then(loadData).catch(()=>{})}}catch(e){$('empty').hidden=false;$('empty').textContent='Invalid report: '+e.message}
