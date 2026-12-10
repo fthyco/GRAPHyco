@@ -753,6 +753,7 @@ def _build_summary(
 def _build_step_list(trajectory: List[DynamicGraphState]) -> List[Dict[str, Any]]:
     """Builds step_trajectories list for multi-step temporal playback."""
     steps = []
+    latest_graph = trajectory[-1].graph_state.to_dict() if trajectory else None
     for s in trajectory:
         step_nodes = {}
         for nid, rec in s.node_records.items():
@@ -761,16 +762,22 @@ def _build_step_list(trajectory: List[DynamicGraphState]) -> List[Dict[str, Any]
                 "grad_rms": rec.activation_gradient.rms if rec.activation_gradient else 0.0,
                 "ratio_grad_act": rec.ratio_grad_act if rec.ratio_grad_act is not None else 0.0,
                 "param_grad_rms": rec.parameter_gradient.rms if rec.parameter_gradient else None,
+                "observed": {
+                    "act_rms": rec.activation is not None,
+                    "grad_rms": rec.activation_gradient is not None,
+                    "ratio_grad_act": rec.ratio_grad_act is not None,
+                    "param_grad_rms": rec.parameter_gradient is not None,
+                },
             }
         step_edges = {}
         for edge_tuple, stats in s.edge_records.items():
             step_edges[f"{edge_tuple[0]}->{edge_tuple[1]}"] = stats.rms
 
-        steps.append({
-            "step": s.step,
-            "nodes": step_nodes,
-            "edges": step_edges,
-        })
+        item = {"step": s.step, "nodes": step_nodes, "edges": step_edges}
+        graph = s.graph_state.to_dict()
+        if graph != latest_graph:
+            item["static_graph"] = graph
+        steps.append(item)
     return steps
 
 
