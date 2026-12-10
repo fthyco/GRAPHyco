@@ -4,8 +4,9 @@ on:
     branches: [visualizer-next]
     paths:
       - '.github/workflows/visualizer-next.yml'
-      - 'src/graphyco/visualizer/**'
-      - 'tests/test_cartography_live_qt.py'
+      - 'src/graphyco/**'
+      - 'tests/**'
+      - 'pyproject.toml'
       - 'demo/verify_production_visualizer.py'
   workflow_dispatch:
 concurrency:
