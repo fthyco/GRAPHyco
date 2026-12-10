@@ -39,7 +39,7 @@ def main():
         nodes=DynamicExecutionBridge(copy.deepcopy(gm),record_edges=False,max_history_steps=1,strict_trace=True)
         legacy=DynamicExecutionBridge(copy.deepcopy(gm),record_edges=True,max_history_steps=1,strict_trace=True)
         actions={"native":lambda:native(m,x),"node_only":lambda:nodes.step(x),"legacy_edges":lambda:legacy.step(x),"full_replay":lambda:measure_edge_flow(m,x,allow_relu_replay=True)}
-        times={k:[] for k in actions};peaks={}
+        times={k:[] for k in actions};peaks={};sampled=[]
         try:
             for name,fn in actions.items():fn()
             for i in range(5):
@@ -47,8 +47,14 @@ def main():
                 for name in order:
                     start=time.perf_counter();actions[name]();times[name].append(time.perf_counter()-start)
                     peaks[name]=max(peaks.get(name,0),rss_mib())
+            for _ in range(3):
+                start=time.perf_counter()
+                for i in range(20):
+                    native(m,x)
+                    if i==19:measure_edge_flow(m,x,allow_relu_replay=True)
+                sampled.append((time.perf_counter()-start)/20)
             full=measure_edge_flow(m,x,allow_relu_replay=True)
-            result["models"][factory.__name__]={"timings":{k:summary(v) for k,v in times.items()},"rss_after_mode_mib":peaks,"full_to_native":statistics.median(times["full_replay"])/statistics.median(times["native"]),"sampled_every_20_estimated_ratio":1+statistics.median(times["full_replay"])/(20*statistics.median(times["native"])),"coverage":full["flow_contract"]["coverage"],"nodes":len(full["static_graph"]["nodes"]),"edges":len(full["static_graph"]["edges"]),"report_bytes":len(json.dumps(measured_flow_report([full])))}
+            result["models"][factory.__name__]={"timings":{k:summary(v) for k,v in times.items()},"rss_after_mode_mib":peaks,"full_to_native":statistics.median(times["full_replay"])/statistics.median(times["native"]),"sampled_every_20":summary(sampled),"sampled_every_20_measured_ratio":statistics.median(sampled)/statistics.median(times["native"]),"coverage":full["flow_contract"]["coverage"],"nodes":len(full["static_graph"]["nodes"]),"edges":len(full["static_graph"]["edges"]),"report_bytes":len(json.dumps(measured_flow_report([full])))}
             if factory==densenet121:Renderer().export(measured_flow_report([full],"DenseNet121 diagnostic replay"),str(o/"densenet.html"))
         finally:nodes.close();legacy.close()
     # Bounded native monitoring memory plateau: measure current RSS after warmup.
@@ -88,4 +94,6 @@ def main():
     # Full replay is sampled-only regardless of its overhead; browser and
     # stress failures remain explicit, not blanket release-quality claims.
     print(json.dumps(result,indent=2))
+    assert result["browser_update_ms"]["target_met"],"DenseNet browser latency exceeds declared gate"
+    assert result["stress"].get("rendered_nodes")==10000 and result["stress"].get("rendered_edges")==50000,"Structural stress rendering incomplete"
 if __name__=="__main__":main()
