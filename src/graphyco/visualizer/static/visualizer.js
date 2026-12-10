@@ -25,19 +25,25 @@ function measurement(rec,flat,nested,alias){
  if(alias&&own(r,alias))return finite(r[alias]);
  return finite(r[nested]?.rms)
 }
+function scopedEvaluation(kind){
+ const s=step(),a=arch(),key=kind+'_evaluation';
+ if(s&&own(s,key))return {value:object(s[key]),scope:'Observation '+fvalue(s.step)};
+ if(kind==='static'&&s?.static_graph)return {value:{},scope:'Unavailable for changed topology'};
+ return {value:object(a[key]),scope:s?'Report-level (not current observation)':'Report-level'};
+}
 function metric(nid,mode){
- const a=arch(),r=record(nid),se=a.static_evaluation||{},de=a.dynamic_evaluation||{};
+ const r=record(nid),se=scopedEvaluation('static').value,de=scopedEvaluation('dynamic').value;
  if(mode==='gradient')return measurement(r,'grad_rms','activation_gradient');
  if(mode==='activation')return measurement(r,'act_rms','activation','activation_rms');
  if(mode==='param')return measurement(r,'param_grad_rms','parameter_gradient');
  if(mode==='sensitivity'){
   if(r&&own(r,'ratio_grad_act')){const v=finite(r.ratio_grad_act);return v===0&&!own(r.observed,'ratio_grad_act')&&step()&&!own(r,'activation')?null:r.observed?.ratio_grad_act===false?null:v}
-  if(r?.metrics){const g=measurement(r,'grad_rms','activation_gradient'),x=measurement(r,'act_rms','activation','activation_rms');return g!==null&&x!==null&&x>0?g/x:null}
+  if(r?.metrics){const g=measurement(r,'grad_rms','activation_gradient'),x=measurement(r,'act_rms','activation','activation_rms');return g!==null&&x!==null&&x>=0?g/(x+1e-8):null}
   return null
  }
  if(mode==='topology')return finite(lookup(se.perturbation_profile,nid));
  if(mode==='stability')return finite(lookup(de.temporal,nid)?.cv);
- if(mode==='type')return lookup(de.correspondence?.node_categories,nid)||null;
+ if(mode==='type'){const v=lookup(de.correspondence?.node_categories,nid);return ['Type I','Type II','Type III','Type IV'].includes(v)?v:null}
  return null
 }
 function fvalue(v){return v===null||v===undefined?'N/A':typeof v==='number'?(Number.isFinite(v)?Number(v.toPrecision(6)).toString():'N/A'):typeof v==='object'?JSON.stringify(v):String(v)}
@@ -131,6 +137,48 @@ function graph(){return graphData()}
 function focusSet(d){const mode=$('focus-mode').value;if(mode==='depth'){const start=Number($('depth-start').value);return new Set(d.depth.flatMap((v,i)=>v>=start&&v<start+12?[i]:[]))}if(mode==='neighbors'&&selected>=0){const ids=new Set([selected]);for(const [a,b] of d.edges){if(a===selected)ids.add(b);if(b===selected)ids.add(a)}return ids}return null}
 function searchNodes(){const q=$('node-search').value.trim().toLowerCase(),r=$('search-results');r.replaceChildren();if(!q){selected=-1;draw(false);inspectNode(-1);return}const d=graph();const matches=d.nodes.map((n,i)=>[n,i]).filter(([n,i])=>n.toLowerCase().includes(q)||String(d.details[i].name||'').toLowerCase().includes(q));for(const [n,i] of matches.slice(0,20)){const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>choose(i);r.append(b)}if(!matches.length)r.textContent='No matching node.'}
 function choose(i){selected=i;openPanel(true);draw(false);inspectNode(i)}
+// Render Python-computed metrics with their full original values and explicit scope.
+function analysisRows(){
+ const a=arch(),se=scopedEvaluation('static'),de=scopedEvaluation('dynamic');
+ const g=currentRaw(),reportScope=step()?'Report-level (not current observation)':'Report-level';
+ const groups=[
+ ['Structure',se.scope,se.value],
+ ['Graph metadata','Selected topology',{capacity_vector:g.capacity_vector,phase:g.phase,structural_debt:g.structural_debt,provenance:g.provenance}],
+ ['Reference metrics',reportScope,a.reference_metrics],
+ ['Summary aliases',reportScope,a.summary],
+ ['Gradient concentration',de.scope,de.value.bottleneck],
+ ['Activation-gradient alignment',de.scope,de.value.alignment],
+ ['Topology-gradient correspondence',de.scope,de.value.correspondence],
+ ['Gradient anomalies',de.scope,de.value.anomalies],
+ ['Edge attenuation',de.scope,de.value.attenuation??(step()?.dynamic_evaluation?null:a.attenuation)],
+ ['Temporal stability',de.scope,de.value.temporal],
+ ['Observation policy',de.scope,de.value.policy??{gradient_policy:'legacy_zero_fill (historical default; policy not serialized)'}],
+ ['Coverage',de.scope,de.value.coverage],
+ ['Metric populations',de.scope,de.value.metric_populations],
+ ['Node identities',de.scope,de.value.observations],
+ ['Structural ablation (legacy single-root reachability loss)',reportScope,lookup(DATA.ablation_validation,graph().name)]
+ ];
+ return groups.map(([label,scope,value])=>({label,scope,value:value??null}));
+}
+const analysisLabels={graph_density:'Directed Edge-Count Density (fixed-point SCALE=10000)',connectivity_coherence:'Incident-Edge Uniformity (fixed-point SCALE=10000)',topological_bottleneck_ratio:'Degree-Concentration Proxy (fixed-point SCALE=10000)',structural_perturbation_resilience:'Structural Cost Proxy (fixed-point SCALE=10000)',density:'Directed Edge-Count Density',coherence:'Incident-Edge Uniformity',topological_bottleneck:'Degree-Concentration Proxy',resilience:'Structural Cost Proxy',grad_bottleneck_gmax:'Gradient-RMS Concentration',bottleneck_node:'Peak Gradient-RMS Node',mean_stability_cv:'Mean Temporal Gradient CV'};
+function analysisValue(parent,key,value){
+ if(value!==null&&typeof value==='object'){
+  const d=document.createElement('details'),summary=document.createElement('summary'),pre=document.createElement('pre');
+  summary.textContent=(analysisLabels[key]||key)+' ('+Object.keys(value).length+' entries)';
+  // Exact serialized payload, including nulls and unrounded numeric values.
+  pre.textContent=JSON.stringify(value,null,2);d.append(summary,pre);parent.append(d);
+ }else addValue(parent,analysisLabels[key]||key,value);
+}
+function renderAnalysis(){
+ const panel=$('summary');panel.replaceChildren();
+ for(const group of analysisRows()){
+  const section=document.createElement('details'),heading=document.createElement('summary'),scope=document.createElement('p');
+  heading.textContent=group.label;scope.textContent=group.scope;scope.className='key';section.append(heading,scope);
+  if(group.value===null||Object.keys(object(group.value)).length===0)addValue(section,'Availability',group.value===null?'N/A':'No recorded entries');
+  else for(const [key,value] of Object.entries(group.value))analysisValue(section,key,value);
+  panel.append(section);
+ }
+}
 function inspectEdge(i){
  const d=graph(),pair=d.edges[i];if(!pair)return;
  const [a,b]=pair,k=d.nodes[a]+'->'+d.nodes[b],info=$('inspect'),row=step(),legacy=row?lookup(row.edges,k):lookup(arch().edges,k);
@@ -140,6 +188,7 @@ function inspectEdge(i){
  addValue(info,'Graph semantics',d.origin.edge_semantics||d.kind);
  addValue(info,'Backward RMS (legacy)',d.kind==='fx_symbolic_trace'?(finite(legacy)??finite(legacy?.rms)):null);
  addValue(info,'Observation',row?.step);
+ const dyn=scopedEvaluation('dynamic');addValue(info,'Attenuation ('+dyn.scope+')',lookup(dyn.value.attenuation??(row?.dynamic_evaluation?null:arch().attenuation),k)??null);
  addValue(info,'Forward / contribution','Unavailable unless measured');
 }
 function inspectNode(i){
@@ -148,6 +197,14 @@ function inspectNode(i){
  const title=document.createElement('b');title.textContent=nid;info.append(title);
  const metrics=[['Purpose',d.details[i].purpose],['Depth',d.depth[i]],['Degree',k[i]],['Activation RMS',metric(nid,'activation')],['Gradient RMS',metric(nid,'gradient')],['Sensitivity',metric(nid,'sensitivity')],['Parameter gradient RMS',metric(nid,'param')],['Perturbation proxy',metric(nid,'topology')],['Temporal CV (report scope)',metric(nid,'stability')],['Type (report scope)',metric(nid,'type')],['Legacy single-root reachability loss',finite(lookup(lookup(DATA.ablation_validation,d.name),nid))]];
  for(const [name,v] of metrics)addValue(info,name,v);
+ const de=scopedEvaluation('dynamic'),se=scopedEvaluation('static'),rec=record(nid);
+ addValue(info,'Node telemetry (selected observation)',rec??null);
+ addValue(info,'Fan balance ('+se.scope+')',lookup(se.value.fan_balance,nid)??null);
+ addValue(info,'Gradient concentration ('+de.scope+')',lookup(de.value.bottleneck?.node_concentrations,nid)??null);
+ addValue(info,'Identity and measurement status ('+de.scope+')',lookup(de.value.observations,nid)??null);
+ addValue(info,'Temporal statistics ('+de.scope+')',lookup(de.value.temporal,nid)??null);
+ const anomalies=de.value.anomalies;
+ addValue(info,'Gradient anomalies ('+de.scope+')',anomalies?{vanishing:(anomalies.vanishing_nodes||[]).includes(nid),exploding:(anomalies.exploding_nodes||[]).includes(nid),status:anomalies.status??null}:null);
  const pre=document.createElement('pre');pre.textContent=JSON.stringify({attributes:d.details[i].attributes,active:d.details[i].active,incoming:d.edges.filter(e=>e[1]===i).map(e=>d.nodes[e[0]]),outgoing:d.edges.filter(e=>e[0]===i).map(e=>d.nodes[e[1]])},null,2);info.append(pre)
 }
 function meta(d,k){
@@ -156,8 +213,8 @@ function meta(d,k){
  for(const [label,value,description] of [['N',fmt(d.nodes.length),'Node count'],['E',fmt(d.edges.length),'Directed edge count'],['D',fmt(Math.max(0,...d.depth)),d.cyclic?'Condensation DAG depth':'Longest-path depth in edges'],['',semantic,d.kind==='module_hierarchy'?'Module containment, not tensor dataflow':'Symbolic dependencies or unknown provenance']]){
  const span=document.createElement('span'),b=document.createElement('b');span.title=description;span.textContent=label?label+' ':'';b.textContent=value;span.append(b);$('stats').append(span)}
  $('origin').textContent=JSON.stringify(d.origin);$('semantics').textContent=(d.kind==='module_hierarchy'?'Containment, not tensor dataflow.':d.kind==='fx_symbolic_trace'?'Symbolic dependencies, not verified runtime execution.':'Unknown graph provenance.')+(d.cyclic?' Cycles use condensation DAG depth.':'');
- $('hash').textContent='';$('summary').replaceChildren();for(const [k,v] of Object.entries(arch().summary||{}))addValue($('summary'),k,v);
- $('metric-note').textContent='Numeric marker fills are normalized within the selected observation; dashed outline = unavailable. Legacy flat zero without observation metadata is ambiguous. Type, CV and perturbation are report-level, not step measurements.';
+ $('hash').textContent='';renderAnalysis();
+ $('metric-note').textContent='Numeric marker fills are normalized within the selected observation; dashed outline = unavailable. Legacy flat zero without observation metadata is ambiguous. Type, CV and perturbation use their declared evaluation scope. Report-level metrics are not current observations.';
  if(selected<0)$('inspect').textContent='Select a node.';
  $('empty').hidden=d.nodes.length>0;
 }
@@ -179,7 +236,7 @@ function draw(refresh=true){
  }
  d.edges.forEach(([a,b],i)=>{const [x1,y1]=Q[a],[x2,y2]=Q[b],span=Math.abs(d.depth[b]-d.depth[a]),r=Math.min(5.2,1.6+.65*Math.sqrt(k[b])),dist=Math.hypot(x2-x1,y2-y1)||1;let tx=x2-(x2-x1)*r/dist,ty=y2-(y2-y1)*r/dist;const bend=layered?Math.min(190,Math.abs(y2-y1)*.33):0;const path=a===b?'M '+x1+' '+(y1-r)+' C '+(x1+25)+' '+(y1-30)+' '+(x1+25)+' '+(y1+30)+' '+x1+' '+(y1+r):'M '+x1+' '+y1+' Q '+((x1+x2)/2-bend)+' '+((y1+y2)/2)+' '+tx+' '+ty;const focus=selected>=0&&(a===selected||b===selected);const edgeEl=element('path',{d:path,fill:'none',stroke:focus?palette.focus:palette.edge,'stroke-width':focus?1.35:n>250?.48:n>60?.65:.9,opacity:focusNodes&&!focusNodes.has(a)&&!focusNodes.has(b)?.04:focus?.95:n>250?.36:n>60?.55:.8,'marker-end':$('arrows').checked?'url(#arrow)':'none','data-edge':i,'data-source':d.nodes[a],'data-target':d.nodes[b]},eg);edgeEl.style.cursor='pointer';edgeEl.addEventListener('click',e=>{if(!wasDrag){e.stopPropagation();inspectEdge(i)}});const title=element('title',{},edgeEl);title.textContent=d.nodes[a]+' → '+d.nodes[b]});
  const ordering=[...d.nodes.keys()].sort((a,b)=>P[a][2]-P[b][2]||a-b);
- ordering.forEach(i=>{const [x,y]=Q[i],purpose=d.details[i].purpose,r=Math.min(5.2,1.6+.65*Math.sqrt(k[i])),attr={fill:palette.paper,stroke:palette.ink,'stroke-width':selected===i?2: .9,'data-node':d.nodes[i],class:'nodeitem'+(selected===i?' selected':''),opacity:focusNodes&&!focusNodes.has(i)?.15:1};let el;if(purpose==='placeholder'||purpose==='output')el=element('path',{...attr,d:'M'+x+' '+(y-r*1.2)+' L'+(x+r*1.2)+' '+y+' L'+x+' '+(y+r*1.2)+' L'+(x-r*1.2)+' '+y+' Z'},ng);else if(d.kind!=='module_hierarchy'&&purpose!=='call_module')el=element('rect',{...attr,x:x-r,y:y-r,width:2*r,height:2*r},ng);else el=element('circle',{...attr,cx:x,cy:y,r},ng);const value=values[i];if(mode!=='structure'){if(value===null){el.setAttribute('stroke-dasharray','2 2')}else if(mode==='type'){el.setAttribute('data-metric',String(value));el.setAttribute('fill',palette.ink);el.setAttribute('fill-opacity',({'Type I':.9,'Type II':.35,'Type III':.65,'Type IV':.1}[value]??.1))}else{el.setAttribute('data-metric',String(value));el.setAttribute('fill',palette.ink);el.setAttribute('fill-opacity',String(maxValue?Math.min(1,Math.abs(value)/maxValue):0))}}const t=element('title',{},el);t.textContent=d.nodes[i]+' · degree '+k[i]+' · depth '+d.depth[i]+(mode==='structure'?'':' · '+fvalue(value));el.addEventListener('click',e=>{if(!wasDrag){e.stopPropagation();choose(i)}})});
+ ordering.forEach(i=>{const [x,y]=Q[i],purpose=d.details[i].purpose,r=Math.min(5.2,1.6+.65*Math.sqrt(k[i])),attr={fill:palette.paper,stroke:palette.ink,'stroke-width':selected===i?2: .9,'data-node':d.nodes[i],class:'nodeitem'+(selected===i?' selected':''),opacity:focusNodes&&!focusNodes.has(i)?.15:1};let el;if(purpose==='placeholder'||purpose==='output')el=element('path',{...attr,d:'M'+x+' '+(y-r*1.2)+' L'+(x+r*1.2)+' '+y+' L'+x+' '+(y+r*1.2)+' L'+(x-r*1.2)+' '+y+' Z'},ng);else if(d.kind!=='module_hierarchy'&&purpose!=='call_module')el=element('rect',{...attr,x:x-r,y:y-r,width:2*r,height:2*r},ng);else el=element('circle',{...attr,cx:x,cy:y,r},ng);const value=values[i];if(mode!=='structure'){if(value===null){el.setAttribute('stroke-dasharray','2 2')}else if(mode==='type'){el.setAttribute('data-metric',String(value));el.setAttribute('fill',palette.ink);el.setAttribute('fill-opacity',({'Type I':.9,'Type II':.35,'Type III':.65,'Type IV':.1}[value]??.1));el.setAttribute('stroke-dasharray',({'Type I':'none','Type II':'1 2','Type III':'4 2','Type IV':'2 1 1 1'}[value]));el.setAttribute('data-category',value)}else{el.setAttribute('data-metric',String(value));el.setAttribute('fill',palette.ink);el.setAttribute('fill-opacity',String(maxValue?Math.min(1,Math.abs(value)/maxValue):0))}}const t=element('title',{},el);t.textContent=d.nodes[i]+' · degree '+k[i]+' · depth '+d.depth[i]+(mode==='structure'?'':' · '+fvalue(value));el.addEventListener('click',e=>{if(!wasDrag){e.stopPropagation();choose(i)}})});
  if($('labels').checked){
   let ids=n<=28?[...d.nodes.keys()]:[0,n-1,...[...d.nodes.keys()].sort((a,b)=>k[b]-k[a]||a-b).slice(0,10),...Array.from({length:9},(_,j)=>Math.round(j*(n-1)/8))];ids=[...new Set(ids)].sort((a,b)=>Q[a][1]-Q[b][1]||a-b);
   let last=45;ids.forEach(i=>{const [x,y]=Q[i],ly=Math.max(y,last+12);last=ly;const lx=Math.min(W-118,Math.max(x+25,W*.76));if(ly>754)return;element('path',{d:'M '+(x+5)+' '+y+' L '+(lx-8)+' '+ly+' H '+lx,fill:'none',stroke:palette.leader,'stroke-width':.55},lg);txt(lx+4,ly+3,d.nodes[i].length>24?d.nodes[i].slice(0,23)+'…':d.nodes[i],{'font-size':8,fill:palette.muted},lg)})
@@ -233,5 +290,5 @@ $('theme').onchange=()=>{try{localStorage.setItem('graphyco-theme',$('theme').va
 try{const saved=localStorage.getItem('graphyco-theme');if(['system','light','dark'].includes(saved))$('theme').value=saved}catch(e){}
 media.addEventListener('change',()=>{if($('theme').value==='system')setTheme()});
 window.addEventListener('resize',()=>draw(false));
-window.cartography={draw,positions,graph,metric,loadData};setTheme();
+window.cartography={draw,positions,graph,metric,loadData,analysisRows};setTheme();
 try{const embedded=$('embedded-data').textContent.trim();if(window.__GRAPHYCO_DATA__)loadData(window.__GRAPHYCO_DATA__);else if(embedded)loadData(JSON.parse(embedded));else {loadData({architectures:{}});fetch('dynamic_flow_benchmark.json').then(r=>{if(!r.ok)throw Error('No report');return r.json()}).then(loadData).catch(()=>{})}}catch(e){$('empty').hidden=false;$('empty').textContent='Invalid report: '+e.message}
