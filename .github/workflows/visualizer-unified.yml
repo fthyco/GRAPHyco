@@ -123,6 +123,12 @@ jobs:
         run: |
           export PYTHONPATH="$PWD/src"
           python demo/verify_visual_max_motion.py ../output/P5/densenet.html ../output/V2-V4
+      - name: V4 — focused raster backend and idle-frame diagnostic
+        if: github.ref_name == 'visual-max'
+        working-directory: candidate
+        run: |
+          export PYTHONPATH="$PWD/src"
+          python demo/verify_visual_max_raster.py ../output/P5/densenet.html ../output/V4-raster
       - name: V5 — canonical training preflight (not full training)
         if: github.ref_name == 'visual-max'
         working-directory: candidate
