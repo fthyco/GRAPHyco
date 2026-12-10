@@ -1,16 +1,6 @@
 name: Visualizer P0 compatibility contract
+# Kept for manual diagnostics; unified integration workflow owns push CI.
 on:
-  push:
-    branches: [visualizer-next]
-    paths:
-      - 'src/graphyco/**'
-      - 'tests/**'
-      - 'demo/freeze_visualizer_contract.py'
-      - 'demo/verify_workspace_contract.py'
-      - 'docs/VISUALIZER_P0_CONTRACT.md'
-      - 'docs/MEASURED_EDGE_FLOW.md'
-      - 'pyproject.toml'
-      - '.github/workflows/visualizer-p0.yml'
   workflow_dispatch:
 permissions:
   contents: read
