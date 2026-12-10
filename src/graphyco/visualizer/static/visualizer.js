@@ -83,7 +83,7 @@ function setStep(i){const t=trajectory();const selectedId=graph().nodes[selected
 function loadData(data){
  if(!data||typeof data.architectures!=='object'||Array.isArray(data.architectures)||data.architectures===null)throw Error('Expected GRAPHyco architectures object');
  stop();DATA=data;keys=Object.keys(data.architectures);cache=null;liveStarted.clear();model.replaceChildren();
- keys.forEach((name,i)=>{const o=document.createElement('option');o.value=i;o.textContent=name;model.append(o)});
+ keys.forEach((name,i)=>{const opt = document.createElement('option');opt.value=i;opt.textContent = name;model.append(opt)});
  const params=new URLSearchParams(location.search),requested=keys.indexOf(params.get('arch'));if(requested>=0)model.value=requested;
  const mode=params.get('mode');if([...$('metric').options].some(o=>o.value===mode))$('metric').value=mode;
  stepIndex=0;const s=Number(params.get('step'));if(Number.isSafeInteger(s)&&s>0)stepIndex=Math.min(s-1,Math.max(0,trajectory().length-1));
