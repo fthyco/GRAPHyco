@@ -6,7 +6,7 @@ FX mode extracts symbolic dependencies. Module fallback describes containment, n
 
 ## Try it
 
-Install the released package with `pip install graphyco`. For the development candidate, clone the repository and check out `mloss`, then run `python -m pip install -e .`. The separate `visual-release` branch is the scoped visualizer closure candidate; see [its status and limitations](docs/VISUALIZER_RELEASE.md). See [three runnable examples](examples/README.md) for structural analysis, training monitoring and portable HTML reports.
+Install the released package with `pip install graphyco`. For the latest development candidate, clone the repository (default branch `main`) and run `python -m pip install -e .`. See [its status and limitations](docs/VISUALIZER_RELEASE.md). The `mloss` branch retains the research and independent evaluation baseline. See [three runnable examples](examples/README.md) for structural analysis, training monitoring and portable HTML reports.
 
 ## Documentation and feedback
 
@@ -25,6 +25,6 @@ Start with the [documentation index](docs/INDEX.md). To evaluate the candidate, 
 
 ## Status
 
-Published version 0.2.0 includes CPU-validated audit changes. The `mloss` branch prepares unreleased candidate 0.3.0rc1; build/test verification does not imply a PyPI release. CUDA AMP, GPU Inductor, multi-GPU NCCL and production GPU performance remain unverified.
+Published version 0.2.0 includes CPU-validated audit changes. The default branch `main` contains the consolidated, unpublished 0.3.0rc1 candidate. Its predecessor passed 290 CPU/Qt regression tests with three CUDA skips and the Python 3.9–3.13 package matrix; default-branch acceptance is tracked separately. Build/test verification does not imply a PyPI release. CUDA AMP, GPU Inductor, multi-GPU NCCL and production GPU performance remain unverified.
 
 License: MIT.

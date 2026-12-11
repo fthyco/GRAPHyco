@@ -2,7 +2,7 @@ name: GRAPHyco package foundation
 
 on:
   push:
-    branches: [main, "audit/**", visual-release]
+    branches: [main, "audit/**"]
   pull_request:
     branches: [main, "audit/**"]
   workflow_dispatch:

@@ -1,7 +1,7 @@
 name: GRAPHyco visual release acceptance
 on:
   push:
-    branches: [visual-release]
+    branches: [main]
     paths:
       - 'src/graphyco/**'
       - 'tests/**'

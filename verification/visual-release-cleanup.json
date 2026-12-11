@@ -39,7 +39,7 @@
     "final cinematic film",
     "additional features"
   ],
-  "approval": "pending exact candidate CI and explicit review",
+  "approval": "default-branch promotion approved; publication and visual acceptance separate",
   "consolidation": {
     "baseline": "5ba0826aa31d83105c3d2c97d33e309eafebf827",
     "source_blobs": {
@@ -61,7 +61,7 @@
     "source_lines_after": 6506,
     "original_tests": "unchanged",
     "package_metadata": "unchanged",
-    "status": "second consolidation full CI pending",
+    "status": "second consolidation CI passed",
     "previous_verified": {
       "commit": "b0779ed91b214ff479ecc2c84e89867630471b69",
       "visual_run": 48770105152,
@@ -69,6 +69,28 @@
       "passed": 283,
       "skipped": 3,
       "failed": 0
+    },
+    "final_verified": {
+      "commit": "ff7ce8bb5b3d9ab2a7ca7eff70854b2a81f0cb1e",
+      "visual_run": 48778317593,
+      "package_run": 48778317828,
+      "passed": 290,
+      "skipped": 3,
+      "failed": 0,
+      "artifact": {
+        "id": 16518189902,
+        "sha256": "3f6a94b464a2ae9c4d7314d21028e4d05c6ba8bc98686877277f6c9c07ff01d2",
+        "expires_at": "2027-03-11T12:00:32Z"
+      }
     }
+  },
+  "promotion": {
+    "target": "main",
+    "previous_main": "32f586fe557e4bfff82c572c46b62a4aa0652672",
+    "verified_source": "ff7ce8bb5b3d9ab2a7ca7eff70854b2a81f0cb1e",
+    "scope": "documentation, verification record, CI routing only; fast-forward, no history rewrite",
+    "default_branch_ci": "pending",
+    "pypi_publication": false,
+    "branch_retirement": "deferred until default-branch CI passes"
   }
 }

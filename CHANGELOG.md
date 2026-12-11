@@ -3,8 +3,8 @@
 ## Visualizer closure — unreleased 0.3.0rc1 candidate
 
 - Unified measured workspace and optional cinematic SVG/Canvas/WebGL2 backends, with retained geometry and deterministic presentation.
-- Preserved runtime source, tests and package metadata at the pre-cleanup revision; retired superseded demo workflows and scripts, consolidated historical evidence.
-- Native Radeon rAF evidence is configuration-specific. Full training and cinematic film are deferred. Closure CI and approval pending; no published version change.
+- Retired superseded demo workflows and scripts, consolidated historical evidence, and refactored shared observer initialization, snapshot capture, bounded history, queries, report construction and renderer assembly. Existing public contracts, original tests and package metadata are preserved.
+- Native Radeon rAF evidence is configuration-specific. Full training and cinematic film are deferred. The consolidated predecessor passed 290 regression tests (3 CUDA skips), P0–P5, renderer/export acceptance and the five-version Python package matrix. Default-branch acceptance is tracked separately; no published version change.
 - See [closure scope](docs/VISUALIZER_RELEASE.md) and [evidence](verification/VISUALIZER_EVIDENCE.md).
 
 ## 0.3.0rc1 — unreleased candidate
