@@ -1,10 +1,10 @@
-# Structural Cartography (default demo)
+# Visualizer acceptance and export utilities
 
-The paper-inspired monochrome atlas now uses a single toolbar and a full-window canvas. Layered is selected by default, with Force-directed and Hybrid available. Light, Dark and System themes apply to both the interface and exported SVG; details and optional annotations are hidden by default. Open `index.html` from the artifact of a successful [cartography workflow](https://github.com/fthyco/GRAPHyco/actions/workflows/demo-cartography.yml). The atlas uses the exact stored node/edge identities from verified demo run 48537316736; the curved layered placement keeps Z monotonic in longest-path depth. Node radius increases with degree (capped), shape encodes purpose, and all edge endpoints are preserved. Annotation lines are not graph edges. Drag to rotate, scroll to zoom, inspect nodes, toggle direction arrows, and export SVG. No activation or gradient values are invented. The workflow checks all 75 graph/layout combinations in both themes in Chromium and exports 50 themed PNG/SVG plates. Source artifacts are subject to retention.
+These scripts are the active validation harness, not alternative renderers. The package in src/graphyco/visualizer is the single product implementation. Use the unified release acceptance workflow for P0–P5, motion and raster diagnostics, and measured reference export.
 
-## Original 3D comparison (legacy)
+- freeze_visualizer_contract.py and regenerate_workspace_fixtures.py: immutable API and topology baseline.
+- verify_production_visualizer.py, verify_workspace_contract.py, verify_workspace_measured_flow.py: browser and measurement acceptance.
+- benchmark_workspace_release.py, verify_visual_max_motion.py, verify_visual_max_raster.py: retained geometry, performance and renderer evidence.
+- visual_max_export.py: deterministic offline export from an actual self-contained workspace.
 
-
-25 graph views from MLOSS run [48524190165](https://github.com/fthyco/GRAPHyco/actions/runs/48524190165), three layouts each. Layered uses longest-path depth on Z; force-directed uses seeded 3D spring positions; hybrid uses seeded 2D spring positions plus depth. All directed endpoints are retained, with node inspector showing direction. A containment edge is not tensor dataflow. Original snapshots and replayed fixtures are labeled separately; replay is not proof of historical adjacency equality. No production source changes.
-
-Download `graphyco-3d-topology-demo` from Actions and open its `index.html` offline. Includes four comparison PNGs, raw graphs, coordinates, topology hashes and dependency versions. The original artifact must remain accessible. To rerun locally after installing the archived wheel, torchvision, networkx 3.6.1, plotly 6.5.2, matplotlib and scikit-learn: `python demo/run.py /path/to/unzipped-evidence output`.
+The superseded demo renderers and full training showcase are preserved at [the pre-cleanup revision](https://github.com/fthyco/GRAPHyco/tree/fe917abe43c7437745374ea2d656aa97f9397767), not active in this branch. See [release scope](../docs/VISUALIZER_RELEASE.md). 

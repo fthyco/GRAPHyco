@@ -1,0 +1,43 @@
+{
+  "scope": "visualizer closure candidate, no runtime source/test/package metadata changes",
+  "baseline": "fe917abe43c7437745374ea2d656aa97f9397767",
+  "archive": "https://github.com/fthyco/GRAPHyco/tree/fe917abe43c7437745374ea2d656aa97f9397767",
+  "retired_paths": [
+    ".github/workflows/demo-3d.yml",
+    ".github/workflows/demo-cartography.yml",
+    ".github/workflows/demo-transfer-flow.yml",
+    ".github/workflows/visualizer-next.yml",
+    ".github/workflows/visualizer-p0.yml",
+    "demo/cartography.html",
+    "demo/cartography.py",
+    "demo/index.template.html",
+    "demo/run.py",
+    "demo/transfer_flow.js",
+    "demo/transfer_learning.py",
+    "demo/verify_cartography.py",
+    "demo/verify_transfer_flow.py",
+    "demo/visual_max_train.py",
+    "verification/VISUAL_MAX_V0.md",
+    "verification/VISUAL_MAX_V1.md",
+    "verification/VISUAL_MAX_INTEGRATED_READINESS.md",
+    "verification/VISUAL_MAX_CANVAS.md",
+    "verification/VISUAL_MAX_RASTER_COMPARISON.md",
+    "verification/VISUAL_MAX_RASTER_RECOVERY.md",
+    "verification/VISUAL_MAX_INSTANCED.md",
+    "verification/VISUAL_MAX_NATIVE_HARNESS.md",
+    "verification/VISUAL_MAX_NATIVE_FIRST_TRIAL.md",
+    "verification/VISUAL_MAX_NATIVE_ACCELERATED.md",
+    "verification/VISUAL_MAX_NATIVE_HARNESS_FINAL.md",
+    "docs/VISUAL_MAX_CANVAS.md",
+    "docs/VISUAL_MAX_INTEGRATED.md",
+    "docs/VISUAL_MAX_V1.md",
+    "docs/VISUAL_MAX_WEBGL.md"
+  ],
+  "retained_historical_experiments": "MLOSS and independent hardware/quality workflows retained; not deduplicated without separate audit",
+  "deferred": [
+    "full reference training",
+    "final cinematic film",
+    "additional features"
+  ],
+  "approval": "pending exact candidate CI and explicit review"
+}

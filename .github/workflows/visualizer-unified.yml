@@ -1,22 +1,22 @@
-name: GRAPHyco unified workspace acceptance P0-P5
+name: GRAPHyco visual release acceptance
 on:
   push:
-    branches: [visualizer-next, visual-max]
+    branches: [visual-release]
     paths:
       - 'src/graphyco/**'
       - 'tests/**'
       - 'demo/**'
       - 'docs/VISUALIZER*.md'
-      - 'docs/VISUAL_MAX_PROTOCOL.md'
+      - 'docs/**'
+      - 'verification/**'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'usage/**'
+      - '.github/workflows/**'
       - 'docs/MEASURED_EDGE_FLOW.md'
       - 'pyproject.toml'
       - '.github/workflows/visualizer-unified.yml'
   workflow_dispatch:
-    inputs:
-      full_training:
-        description: 'Run full frozen CIFAR-10 training on provisioned self-hosted GPU'
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
@@ -45,6 +45,32 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Freeze product and test sources; audit retired path references
+        working-directory: candidate
+        run: |
+          git fetch --no-tags --depth=1 origin fe917abe43c7437745374ea2d656aa97f9397767
+          git diff --exit-code fe917abe43c7437745374ea2d656aa97f9397767 HEAD -- src tests pyproject.toml
+          python - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          root=Path('.')
+          manifest=json.loads((root/'verification/visual-release-cleanup.json').read_text())
+          tracked=subprocess.check_output(['git','ls-files','-z']).decode().split('\x00')
+          retired=manifest['retired_paths']
+          assert all(not (root/p).exists() for p in retired), 'retired file still present'
+          # Scan executable sources for explicit retired paths; Markdown relative
+          # links are independently checked by test_repository_layout.py.
+          hits=[]
+          for name in tracked:
+              if not name or not name.startswith(('src/','tests/','demo/','benchmarks/','experiments/','.github/workflows/')) or Path(name).suffix not in ('.py','.js','.html','.yml','.yaml','.sh'):
+                  continue
+              content=(root/name).read_text(encoding='utf-8')
+              for path in retired:
+                  if path in content:
+                      hits.append((name,path))
+          assert not hits,hits
+          print('Frozen source/tests and retired-path audit passed')
+          PY
       - name: Setup pinned reference environment
         run: |
           mkdir -p output/{P0,P1,P2,P3,P4,P5}
@@ -118,44 +144,37 @@ jobs:
           cd /tmp
           env -u PYTHONPATH /tmp/graphyco-wheel/bin/python -c "from graphyco.visualizer.renderer import Renderer; assert 'embedded-data' in Renderer().assemble({'architectures':{}})"
       - name: V2-V4 — retained geometry, shared presentation and CPU frame measurements
-        if: github.ref_name == 'visual-max'
         working-directory: candidate
         run: |
           export PYTHONPATH="$PWD/src"
           python demo/verify_visual_max_motion.py ../output/P5/densenet.html ../output/V2-V4
       - name: V4 — focused raster backend and idle-frame diagnostic
-        if: github.ref_name == 'visual-max'
         working-directory: candidate
         run: |
           export PYTHONPATH="$PWD/src"
           python demo/verify_visual_max_raster.py ../output/P5/densenet.html ../output/V4-raster
-      - name: V5 — canonical training preflight (not full training)
-        if: github.ref_name == 'visual-max'
-        working-directory: candidate
-        run: |
-          export PYTHONPATH="$PWD/src"
-          python demo/visual_max_train.py ../output/V5-smoke --smoke --device cpu
-      - name: V6 — text-free 60 fps export preflight from the same renderer
-        if: github.ref_name == 'visual-max'
+      - name: Release — deterministic 1080p60 export from measured reference
         working-directory: candidate
         run: |
           export PYTHONPATH="$PWD/src"
           command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
-          python demo/visual_max_export.py ../output/V5-smoke/workspace.html ../output/V6-smoke --smoke --backend canvas
-      - name: V7 — packaging readiness, explicit remaining acceptance gates
-        if: github.ref_name == 'visual-max'
+          python demo/visual_max_export.py ../output/P5/densenet.html ../output/release-export --smoke --backend canvas
+      - name: Release — validate scope and retained acceptance evidence
         run: |
           python - <<'PY'
           import json
           from pathlib import Path
           p=Path('output')
           motion=json.loads((p/'V2-V4/motion.json').read_text())
-          training=json.loads((p/'V5-smoke/training.json').read_text())
-          export=json.loads((p/'V6-smoke/presentation.json').read_text())
-          assert motion['retained_camera'] and motion['deterministic_seek'] and export['frames']==120
-          assert training['steps']==2 and not training['full_gate_passed']
-          statuses={'V0':'pass','V1':'automated pass; visual review outstanding','V2':'SVG/Canvas 2D cinematic frame parity candidate passed; wider parity outstanding','V3':'presentation smoke passed','V4':'CPU SVG/Canvas comparisons recorded; physical accelerated reference outstanding','V5':'smoke passed; full training requires GPU','V6':'smoke passed; canonical export outstanding','V7':'packaging smoke passed; consolidation and final approval outstanding'}
-          (p/'visual-max-status.json').write_text(json.dumps(statuses,indent=2))
+          raster=json.loads((p/'V4-raster/raster.json').read_text())
+          export=json.loads((p/'release-export/presentation.json').read_text())
+          assert motion['retained_camera'] and motion['deterministic_seek']
+          assert raster['last_stage']=='complete' and len(raster['semantic_parity_cases'])==5
+          assert not raster['browser_errors']
+          assert raster['context_loss_fallback']=='pass'
+          assert export['frames']==120 and export['fps']==60 and export['dimensions']==[1920,1080]
+          statuses={'source_preservation':'pass','P0-P5':'pass','motion_and_raster_correctness':'pass','export_smoke':'pass','software_performance':raster['performance_gate'],'native_reference':'prior scoped evidence, same runtime source; not remeasured on CI','full_training_and_final_film':'deferred, outside this closure','release_status':'candidate checks passed; human visual review and explicit approval required'}
+          (p/'visual-release-status.json').write_text(json.dumps(statuses,indent=2))
           print(json.dumps(statuses,indent=2))
           PY
       - name: Archive evidence and gate status
@@ -164,7 +183,7 @@ jobs:
           mkdir -p output
           find output -type f ! -name sha256.txt -print0 | sort -z | xargs -0 -r sha256sum > output/sha256.txt
           echo "Candidate: $(cat output/candidate-sha.txt 2>/dev/null || echo unknown)" >> "$GITHUB_STEP_SUMMARY"
-          echo "Stages run sequentially; failed or unimplemented gates stop later stages. No automatic merge or release." >> "$GITHUB_STEP_SUMMARY"
+          echo "Closure checks run sequentially; training and final film are deferred. No automatic merge or release." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -174,35 +193,3 @@ jobs:
             candidate/dist/
           if-no-files-found: error
 
-  canonical-full-training:
-    if: github.ref_name == 'visual-max' && github.event_name == 'workflow_dispatch' && inputs.full_training
-    needs: sequential-acceptance
-    runs-on: [self-hosted, linux, x64, gpu]
-    timeout-minutes: 720
-    env:
-      CUBLAS_WORKSPACE_CONFIG: ':4096:8'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Explicit GPU preflight
-        run: |
-          python -m pip install -e '.[dev]' torchvision playwright
-          python -c "import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name(0))"
-          python -m playwright install chromium
-          command -v ffmpeg
-      - name: V5 frozen 100-epoch training
-        run: python demo/visual_max_train.py output/full --device cuda
-      - name: V6 canonical cinematic export
-        run: python demo/visual_max_export.py output/full/workspace.html output/cinema
-      - name: V7 evidence manifest (not merge approval)
-        run: |
-          git rev-parse HEAD > output/commit.txt
-          find output -type f ! -name sha256.txt -print0 | sort -z | xargs -0 -r sha256sum > output/sha256.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: visual-max-canonical-evidence
-          path: output/
-          if-no-files-found: warn

@@ -1,5 +1,12 @@
 # Changelog
 
+## Visualizer closure — unreleased 0.3.0rc1 candidate
+
+- Unified measured workspace and optional cinematic SVG/Canvas/WebGL2 backends, with retained geometry and deterministic presentation.
+- Preserved runtime source, tests and package metadata at the pre-cleanup revision; retired superseded demo workflows and scripts, consolidated historical evidence.
+- Native Radeon rAF evidence is configuration-specific. Full training and cinematic film are deferred. Closure CI and approval pending; no published version change.
+- See [closure scope](docs/VISUALIZER_RELEASE.md) and [evidence](verification/VISUALIZER_EVIDENCE.md).
+
 ## 0.3.0rc1 — unreleased candidate
 
 - Added optional CPU NumPy statistics backend with default behavior preserved.

@@ -7,6 +7,7 @@ GRAPHyco brings symbolic architecture analysis and measured activation/gradient 
 - [Static structure](../usage/STATIC.md)
 - [Monitoring training](../usage/MONITORING.md)
 - [JSON, CLI and portable visualization](../usage/VISUALIZATION.md)
+- [Visualizer release candidate](VISUALIZER_RELEASE.md)
 - [Technical API documentation](DOCUMENTATION.md)
 - [Mathematical contracts](METRIC_CONTRACTS.md)
 - [Identity and missing-observation policies](IDENTITY_OBSERVATION_POLICIES.md)

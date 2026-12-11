@@ -6,7 +6,7 @@ FX mode extracts symbolic dependencies. Module fallback describes containment, n
 
 ## Try it
 
-Install the released package with `pip install graphyco`. For the development candidate, clone the repository and check out `mloss`, then run `python -m pip install -e .`. See [three runnable examples](examples/README.md) for structural analysis, training monitoring and portable HTML reports.
+Install the released package with `pip install graphyco`. For the development candidate, clone the repository and check out `mloss`, then run `python -m pip install -e .`. The separate `visual-release` branch is the scoped visualizer closure candidate; see [its status and limitations](docs/VISUALIZER_RELEASE.md). See [three runnable examples](examples/README.md) for structural analysis, training monitoring and portable HTML reports.
 
 ## Documentation and feedback
 

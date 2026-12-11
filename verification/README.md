@@ -2,6 +2,11 @@
 
 Scope: tested source behavior. **Passed tests do not establish universal PyTorch or GPU compatibility.**
 
+## Visualizer candidate
+
+- [Consolidated renderer and native graphics evidence](VISUALIZER_EVIDENCE.md)
+- [Scoped closure and cleanup](../docs/VISUALIZER_RELEASE.md)
+
 ## Verified on CPU
 
 | Area | Evidence | Result |

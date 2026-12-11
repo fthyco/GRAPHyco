@@ -2,7 +2,7 @@ name: GRAPHyco package foundation
 
 on:
   push:
-    branches: [main, "audit/**"]
+    branches: [main, "audit/**", visual-release]
   pull_request:
     branches: [main, "audit/**"]
   workflow_dispatch:
@@ -55,6 +55,8 @@ jobs:
               "src/graphyco/visualizer/static/visualizer.html",
               "src/graphyco/visualizer/static/visualizer.css",
               "src/graphyco/visualizer/static/visualizer.js",
+              "src/graphyco/visualizer/static/scene_math.js",
+              "src/graphyco/visualizer/static/cinema_gl.js",
           ):
               assert any(name.endswith("/" + asset) for name in names), asset
           print("sdist contains metadata, readme, and visualizer assets")
@@ -68,7 +70,7 @@ jobs:
           assert len(files) == 1, files
           with ZipFile(files[0]) as wheel:
               names = set(wheel.namelist())
-          for name in ("visualizer.html", "visualizer.css", "visualizer.js"):
+          for name in ("visualizer.html", "visualizer.css", "visualizer.js", "scene_math.js", "cinema_gl.js"):
               assert any(p.endswith("graphyco/visualizer/static/" + name) for p in names), name
           print("Wheel contains required visualizer static assets")
           PY
