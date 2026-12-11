@@ -68,3 +68,71 @@ def test_renderer_script_order_and_self_contained_assets():
     html = renderer.assemble({"architectures": {}})
     assert f"<script>\n{expected}\n</script>" in html
     assert all(f'<script src="{name}">' not in html for name in scripts)
+
+
+@pytest.mark.parametrize("mode", ["trace", "module"])
+@pytest.mark.parametrize("history", [1, 2, None])
+def test_snapshot_history_contract_for_both_monitors(mode, history, monkeypatch):
+    import torch
+
+    windows = []
+    original = grad_bridge.evaluate_dynamic_flow
+
+    def capture(*args, **kwargs):
+        windows.append(len(kwargs["trajectory"]))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(grad_bridge, "evaluate_dynamic_flow", capture)
+    bridge = DynamicExecutionBridge(nn.Linear(2, 2), mode=mode, max_history_steps=history)
+    monitor = LiveTrainingMonitor(nn.Linear(2, 2), mode=mode, max_history_steps=history)
+    expected = [min(i, history) if history is not None else i for i in (1, 2, 3)]
+    try:
+        for step in (1, 2, 3):
+            state = bridge.step(torch.ones(2, 2))
+            assert state.step == step
+            assert state is bridge.trajectory[-1]
+        assert windows == expected
+        windows.clear()
+        for step in (1, 2, 3):
+            monitor.model.zero_grad()
+            with monitor.observe(step):
+                monitor.model(torch.ones(2, 2)).sum().backward()
+            assert monitor.get_latest_state().step == step
+            assert monitor.get_latest_state() is monitor.trajectory[-1]
+            assert monitor.has_new_data()
+        assert windows == expected
+        retained = [1, 2, 3][-expected[-1]:]
+        assert [s.step for s in bridge.trajectory] == retained
+        assert [s.step for s in monitor.trajectory] == retained
+    finally:
+        bridge.close()
+        monitor.close()
+
+
+def test_report_assembly_shared_for_identical_observations(tmp_path):
+    import json
+    import torch
+    from graphyco.visualizer.query import extract_benchmark_json
+
+    bridge = DynamicExecutionBridge(nn.Linear(2, 2), mode="module")
+    monitor = LiveTrainingMonitor(nn.Linear(2, 2), mode="module")
+    try:
+        bridge.step(torch.ones(2, 2))
+        bridge.step(torch.ones(2, 2))
+        # Supply the exact same recorded snapshots to both public export routes.
+        monitor.trajectory = list(bridge.trajectory)
+        monitor.latest_state = monitor.trajectory[-1]
+        live_path = tmp_path / "live.json"
+        bridge_path = tmp_path / "bridge.json"
+        live = extract_benchmark_json(monitor, arch_name="Same", export_path=str(live_path))
+        archived = extract_benchmark_json(
+            bridge, inputs=torch.ones(2, 2), steps=0, arch_name="Same",
+            export_path=str(bridge_path),
+        )
+        assert live == archived
+        assert live_path.read_bytes() == bridge_path.read_bytes()
+        assert json.loads(live_path.read_text()) == live
+        assert len(bridge.trajectory) == 2
+    finally:
+        monitor.close()
+        bridge.close()

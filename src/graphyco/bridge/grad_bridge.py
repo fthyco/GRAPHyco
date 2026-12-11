@@ -136,6 +136,46 @@ def _initialize_observer(self, model, concrete_args, record_edges, stats_backend
     self.static_profile = perturbation_profile(self.static_state)
 
 
+def _capture_dynamic_state(owner, step: int) -> DynamicGraphState:
+    """Capture one completed observation with the owner's configured history window."""
+    owner.observer.capture_parameter_gradients()
+    if isinstance(owner.observer, FXGradObserver):
+        node_records, edge_records = owner.observer.extract_records()
+    else:
+        node_records = owner.observer.extract_records()
+        edge_records = {}
+
+    previous = owner.trajectory
+    if owner.max_history_steps is not None:
+        limit = owner.max_history_steps - 1
+        previous = previous[-limit:] if limit > 0 else []
+    trajectory_records = [s.node_records for s in previous] + [node_records]
+    dynamic_eval = evaluate_dynamic_flow(
+        graph_state=owner.static_state,
+        node_records=node_records,
+        edge_records=edge_records,
+        static_perturbation_profile=owner.static_profile,
+        trajectory=trajectory_records,
+        analysis_policy=owner.analysis_policy,
+        identity_registry=owner.identity_registry,
+    )
+    return DynamicGraphState(
+        graph_state=owner.static_state,
+        step=step,
+        node_records=node_records,
+        edge_records=edge_records,
+        static_evaluation=owner.static_evaluation,
+        dynamic_evaluation=dynamic_eval,
+    )
+
+
+def _retain_state(owner, state: DynamicGraphState) -> None:
+    """Append a completed snapshot and enforce the configured retention bound."""
+    owner.trajectory.append(state)
+    if owner.max_history_steps is not None:
+        del owner.trajectory[:-owner.max_history_steps]
+
+
 class DynamicExecutionBridge:
     """Executes instrumented forward/backward analysis and optional training.
 
@@ -253,45 +293,8 @@ class DynamicExecutionBridge:
         try:
             loss.backward()
 
-            # 4. Parameter gradient capture
-            self.observer.capture_parameter_gradients()
-
-            # 5. Extract records
-            if isinstance(self.observer, FXGradObserver):
-                node_records, edge_records = self.observer.extract_records()
-            else:
-                node_records = self.observer.extract_records()
-                edge_records = {}
-
-            # Window-aware temporal analysis; keep only a bounded number of
-            # full metric snapshots and node-record dictionaries in memory.
-            previous = self.trajectory
-            if self.max_history_steps is not None:
-                previous = previous[-max(0, self.max_history_steps - 1):] if self.max_history_steps > 1 else []
-            trajectory_records = [s.node_records for s in previous] + [node_records]
-
-            # 6. Evaluate dynamic metrics
-            dynamic_eval = evaluate_dynamic_flow(
-                graph_state=self.static_state,
-                node_records=node_records,
-                edge_records=edge_records,
-                static_perturbation_profile=self.static_profile,
-                trajectory=trajectory_records,
-                analysis_policy=self.analysis_policy,
-                identity_registry=self.identity_registry,
-            )
-
-            state = DynamicGraphState(
-                graph_state=self.static_state,
-                step=self.step_counter,
-                node_records=node_records,
-                edge_records=edge_records,
-                static_evaluation=self.static_evaluation,
-                dynamic_evaluation=dynamic_eval,
-            )
-            self.trajectory.append(state)
-            if self.max_history_steps is not None:
-                del self.trajectory[:-self.max_history_steps]
+            state = _capture_dynamic_state(self, self.step_counter)
+            _retain_state(self, state)
 
             # 7. Optimizer step if requested
             if optimizer is not None:
@@ -500,42 +503,9 @@ class LiveTrainingMonitor:
             # Do not commit an incomplete telemetry snapshot when the
             # caller's forward/backward/optimizer block raises.
             if active:
-                self.observer.capture_parameter_gradients()
-                if isinstance(self.observer, FXGradObserver):
-                    node_recs, edge_recs = self.observer.extract_records()
-                else:
-                    node_recs = self.observer.extract_records()
-                    edge_recs = {}
-
-                previous = self.trajectory
-                if self.max_history_steps is not None:
-                    previous = (
-                        previous[-(self.max_history_steps - 1):]
-                        if self.max_history_steps > 1 else []
-                    )
-                traj_recs = [s.node_records for s in previous] + [node_recs]
-                dyn_eval = evaluate_dynamic_flow(
-                    self.static_state,
-                    node_recs,
-                    edge_records=edge_recs,
-                    static_perturbation_profile=self.static_profile,
-                    trajectory=traj_recs,
-                    analysis_policy=self.analysis_policy,
-                    identity_registry=self.identity_registry,
-                )
-
-                state = DynamicGraphState(
-                    graph_state=self.static_state,
-                    step=step,
-                    node_records=node_recs,
-                    edge_records=edge_recs,
-                    static_evaluation=self.static_evaluation,
-                    dynamic_evaluation=dyn_eval,
-                )
+                state = _capture_dynamic_state(self, step)
                 self.latest_state = state
-                self.trajectory.append(state)
-                if self.max_history_steps is not None:
-                    del self.trajectory[:-self.max_history_steps]
+                _retain_state(self, state)
                 self._new_data = True
         finally:
             if active and self.mode == "trace":

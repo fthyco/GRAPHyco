@@ -43,23 +43,32 @@
   "consolidation": {
     "baseline": "5ba0826aa31d83105c3d2c97d33e309eafebf827",
     "source_blobs": {
-      "src/graphyco/bridge/grad_bridge.py": "977ba7896606a2cac2037199a1f176aa53db4141",
+      "src/graphyco/bridge/grad_bridge.py": "a549e5a7abceb35fea1116e37dcbc094802253da",
       "src/graphyco/observer/grad_eval.py": "05a55b5f5d1be8ee26a2e3a720b018211f1aa39e",
-      "src/graphyco/visualizer/query.py": "1d98dcaae238c700f2494e814e5e5b3f9f561351",
+      "src/graphyco/visualizer/query.py": "8673834bcd0967cf64d215bfdadd7632b0924dad",
       "src/graphyco/visualizer/renderer.py": "d11c6f31e42df0e055418236d4d2a76902c833b9",
       "src/graphyco/visualizer/static/visualizer.js": "5887ed1c7ec8f7f35248a8a9af64a72e3f1ad4cb"
     },
-    "test_blob": "7ff1294e55aeea11c82d0cc7fecc6e0748d533a7",
+    "test_blob": "a704d6edc66d869648b6e990843f51815f992612",
     "local_targeted_tests": {
       "passed": 101,
-      "failed": 0
+      "failed": 0,
+      "scope": "first consolidation only; second round not locally executed"
     },
     "source_files_before": 28,
     "source_files_after": 28,
     "source_lines_before": 6575,
-    "source_lines_after": 6542,
+    "source_lines_after": 6506,
     "original_tests": "unchanged",
     "package_metadata": "unchanged",
-    "status": "full CI pending"
+    "status": "second consolidation full CI pending",
+    "previous_verified": {
+      "commit": "b0779ed91b214ff479ecc2c84e89867630471b69",
+      "visual_run": 48770105152,
+      "package_run": 48770105213,
+      "passed": 283,
+      "skipped": 3,
+      "failed": 0
+    }
   }
 }

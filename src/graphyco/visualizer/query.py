@@ -581,25 +581,8 @@ def extract_benchmark_json(
         if not traj:
             raise ValueError("LiveTrainingMonitor has no recorded steps yet.")
         latest = target.get_latest_state() or traj[-1]
-        static_graph = latest.graph_state.to_dict()
-        static_eval = latest.static_evaluation
-        dyn_eval = latest.dynamic_evaluation
-
-        summary = _build_summary(name, static_eval, dyn_eval, latest.node_records)
-        step_list = _build_step_list(traj)
-        ablation = compute_ablation_map(latest.graph_state)
-
-        benchmark_data["architectures"][name] = {
-            "summary": summary,
-            "static_graph": static_graph,
-            "static_evaluation": static_eval,
-            "dynamic_evaluation": dyn_eval,
-            "nodes": {nid: rec.to_dict() for nid, rec in sorted(latest.node_records.items())},
-            "edges": {f"{k[0]}->{k[1]}": stats.to_dict() for k, stats in sorted(latest.edge_records.items())},
-            "attenuation": dyn_eval.get("attenuation", {}),
-        }
-        benchmark_data["step_trajectories"][name] = step_list
-        benchmark_data["ablation_validation"][name] = ablation
+        _populate_benchmark(benchmark_data, name, latest, traj,
+                            latest.graph_state, latest.static_evaluation)
 
         if export_path:
             with open(export_path, "w", encoding="utf-8") as f:
@@ -630,24 +613,8 @@ def extract_benchmark_json(
                 bridge.step(inputs=step_in, loss_fn=loss_fn)
 
             latest = bridge.trajectory[-1]
-            static_eval = bridge.static_evaluation
-            dyn_eval = latest.dynamic_evaluation
-
-            summary = _build_summary(name, static_eval, dyn_eval, latest.node_records)
-            step_list = _build_step_list(bridge.trajectory)
-            ablation = compute_ablation_map(bridge.static_state)
-
-            benchmark_data["architectures"][name] = {
-                "summary": summary,
-                "static_graph": bridge.static_state.to_dict(),
-                "static_evaluation": static_eval,
-                "dynamic_evaluation": dyn_eval,
-                "nodes": {nid: rec.to_dict() for nid, rec in sorted(latest.node_records.items())},
-                "edges": {f"{k[0]}->{k[1]}": stats.to_dict() for k, stats in sorted(latest.edge_records.items())},
-                "attenuation": dyn_eval.get("attenuation", {}),
-            }
-            benchmark_data["step_trajectories"][name] = step_list
-            benchmark_data["ablation_validation"][name] = ablation
+            _populate_benchmark(benchmark_data, name, latest, bridge.trajectory,
+                                bridge.static_state, bridge.static_evaluation)
 
             if export_path:
                 with open(export_path, "w", encoding="utf-8") as f:
@@ -660,6 +627,33 @@ def extract_benchmark_json(
                 bridge.close()
 
     raise TypeError(f"Cannot extract visualizer JSON from object of type {type(target)}")
+
+
+def _populate_benchmark(
+    benchmark_data: Dict[str, Any],
+    name: str,
+    latest: DynamicGraphState,
+    trajectory: List[DynamicGraphState],
+    graph_state,
+    static_eval: Dict[str, Any],
+) -> None:
+    """Populate the shared report schema without altering the caller's observations."""
+    static_graph = graph_state.to_dict()
+    dyn_eval = latest.dynamic_evaluation
+    summary = _build_summary(name, static_eval, dyn_eval, latest.node_records)
+    step_list = _build_step_list(trajectory)
+    ablation = compute_ablation_map(graph_state)
+    benchmark_data["architectures"][name] = {
+        "summary": summary,
+        "static_graph": static_graph,
+        "static_evaluation": static_eval,
+        "dynamic_evaluation": dyn_eval,
+        "nodes": {nid: rec.to_dict() for nid, rec in sorted(latest.node_records.items())},
+        "edges": {f"{k[0]}->{k[1]}": stats.to_dict() for k, stats in sorted(latest.edge_records.items())},
+        "attenuation": dyn_eval.get("attenuation", {}),
+    }
+    benchmark_data["step_trajectories"][name] = step_list
+    benchmark_data["ablation_validation"][name] = ablation
 
 
 def _build_summary(
