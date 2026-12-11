@@ -14,6 +14,9 @@ import os
 from typing import Any, Dict, Optional, Union
 
 
+_SCRIPT_ASSETS = ("scene_math.js", "cinema_gl.js", "visualizer.js")
+
+
 def _json_safe(value: Any) -> Any:
     """Map nonfinite telemetry floats to JSON null rather than invalid NaN tokens."""
     if isinstance(value, float) and not math.isfinite(value):
@@ -69,7 +72,7 @@ class Renderer:
         """
         html = self._read("visualizer.html")
         css = self._read("visualizer.css")
-        js = self._read("scene_math.js") + "\n" + self._read("cinema_gl.js") + "\n" + self._read("visualizer.js")
+        js = "\n".join(self._read(name) for name in _SCRIPT_ASSETS)
 
         # Inline CSS: replace placeholder with <style> block and remove external link
         html = html.replace(
@@ -83,9 +86,8 @@ class Renderer:
             "<!-- INLINE_JS_PLACEHOLDER -->",
             f"<script>\n{js}\n</script>",
         )
-        html = html.replace('<script src="scene_math.js"></script>\n', "")
-        html = html.replace('<script src="cinema_gl.js"></script>\n', "")
-        html = html.replace('<script src="visualizer.js"></script>\n', "")
+        for name in _SCRIPT_ASSETS:
+            html = html.replace(f'<script src="{name}"></script>\n', "")
 
         # The embedding is inside a <script type="application/json"> tag.
         # A JSON string containing </script> still terminates that HTML

@@ -171,30 +171,14 @@ class QueryEngine:
 
     def get_siblings(self, node_id: str, arch: Optional[str] = None) -> List[str]:
         """Returns sibling nodes in the computational graph sharing common predecessor input(s)."""
-        target = self._resolve_arch(arch)
-        edges = self._architectures[target].get("edges", {})
-
-        parents = set()
-        for e in edges:
-            if "->" in e:
-                src, dst = e.split("->", 1)
-                if dst == node_id:
-                    parents.add(src)
-
-        if not parents:
-            return []
-
-        siblings = set()
-        for e in edges:
-            if "->" in e:
-                src, dst = e.split("->", 1)
-                if src in parents and dst != node_id:
-                    siblings.add(dst)
-
-        return sorted(list(siblings))
+        return self._neighbor_ids(node_id, arch)["siblings"]
 
     def get_neighbors(self, node_id: str, arch: Optional[str] = None) -> Dict[str, List[str]]:
         """Returns predecessors (inputs), successors (outputs), and siblings (co-inputs) for a node."""
+        return self._neighbor_ids(node_id, arch)
+
+    def _neighbor_ids(self, node_id: str, arch: Optional[str]) -> Dict[str, Any]:
+        """Resolve directed neighbors once for both public query methods."""
         target = self._resolve_arch(arch)
         edges = self._architectures[target].get("edges", {})
 

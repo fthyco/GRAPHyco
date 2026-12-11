@@ -11,7 +11,7 @@ from ..core.primitives import Edge, GraphState, SCALE
 from .grad_observer import DynamicNodeRecord, TensorStats
 
 if TYPE_CHECKING:
-    from .analysis_policy import AnalysisPolicy, NodeIdentityRegistry
+    from .analysis_policy import AnalysisPolicy
 
 
 # ══════════════════════════════════════════════════════════════

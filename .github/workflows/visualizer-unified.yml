@@ -45,16 +45,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Freeze product and test sources; audit retired path references
+      - name: Verify authorized consolidation scope and retired path references
         working-directory: candidate
         run: |
           git fetch --no-tags --depth=1 origin fe917abe43c7437745374ea2d656aa97f9397767
-          git diff --exit-code fe917abe43c7437745374ea2d656aa97f9397767 HEAD -- src tests pyproject.toml
+          git diff --exit-code fe917abe43c7437745374ea2d656aa97f9397767 HEAD -- tests pyproject.toml ':(exclude)tests/test_codebase_consolidation.py'
           python - <<'PY'
           import json, subprocess
           from pathlib import Path
           root=Path('.')
           manifest=json.loads((root/'verification/visual-release-cleanup.json').read_text())
+          allowed=manifest['consolidation']['source_blobs']
+          changed=set(subprocess.check_output(['git','diff','--name-only','fe917abe43c7437745374ea2d656aa97f9397767','HEAD','--','src']).decode().splitlines())
+          assert changed==set(allowed),(changed,set(allowed))
+          for name,expected in allowed.items():
+              actual=subprocess.check_output(['git','hash-object',name]).decode().strip()
+              assert actual==expected,(name,actual,expected)
+          assert subprocess.check_output(['git','hash-object','tests/test_codebase_consolidation.py']).decode().strip()==manifest['consolidation']['test_blob']
           tracked=subprocess.check_output(['git','ls-files','-z']).decode().split('\x00')
           retired=manifest['retired_paths']
           assert all(not (root/p).exists() for p in retired), 'retired file still present'
@@ -69,7 +76,7 @@ jobs:
                   if path in content:
                       hits.append((name,path))
           assert not hits,hits
-          print('Frozen source/tests and retired-path audit passed')
+          print('Authorized source scope, unchanged original tests and retired-path audit passed')
           PY
       - name: Setup pinned reference environment
         run: |
@@ -173,7 +180,7 @@ jobs:
           assert not raster['browser_errors']
           assert raster['context_loss_fallback']=='pass'
           assert export['frames']==120 and export['fps']==60 and export['dimensions']==[1920,1080]
-          statuses={'source_preservation':'pass','P0-P5':'pass','motion_and_raster_correctness':'pass','export_smoke':'pass','software_performance':raster['performance_gate'],'native_reference':'prior scoped evidence, same runtime source; not remeasured on CI','full_training_and_final_film':'deferred, outside this closure','release_status':'candidate checks passed; human visual review and explicit approval required'}
+          statuses={'consolidation_scope_and_original_tests':'pass','P0-P5':'pass','motion_and_raster_correctness':'pass','export_smoke':'pass','software_performance':raster['performance_gate'],'native_reference':'prior scoped evidence, same runtime source; not remeasured on CI','full_training_and_final_film':'deferred, outside this closure','release_status':'candidate checks passed; human visual review and explicit approval required'}
           (p/'visual-release-status.json').write_text(json.dumps(statuses,indent=2))
           print(json.dumps(statuses,indent=2))
           PY

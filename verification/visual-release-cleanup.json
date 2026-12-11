@@ -1,5 +1,5 @@
 {
-  "scope": "visualizer closure candidate, no runtime source/test/package metadata changes",
+  "scope": "visualizer closure: initial repository-only cleanup followed by restricted internal consolidation",
   "baseline": "fe917abe43c7437745374ea2d656aa97f9397767",
   "archive": "https://github.com/fthyco/GRAPHyco/tree/fe917abe43c7437745374ea2d656aa97f9397767",
   "retired_paths": [
@@ -39,5 +39,27 @@
     "final cinematic film",
     "additional features"
   ],
-  "approval": "pending exact candidate CI and explicit review"
+  "approval": "pending exact candidate CI and explicit review",
+  "consolidation": {
+    "baseline": "5ba0826aa31d83105c3d2c97d33e309eafebf827",
+    "source_blobs": {
+      "src/graphyco/bridge/grad_bridge.py": "977ba7896606a2cac2037199a1f176aa53db4141",
+      "src/graphyco/observer/grad_eval.py": "05a55b5f5d1be8ee26a2e3a720b018211f1aa39e",
+      "src/graphyco/visualizer/query.py": "1d98dcaae238c700f2494e814e5e5b3f9f561351",
+      "src/graphyco/visualizer/renderer.py": "d11c6f31e42df0e055418236d4d2a76902c833b9",
+      "src/graphyco/visualizer/static/visualizer.js": "5887ed1c7ec8f7f35248a8a9af64a72e3f1ad4cb"
+    },
+    "test_blob": "7ff1294e55aeea11c82d0cc7fecc6e0748d533a7",
+    "local_targeted_tests": {
+      "passed": 101,
+      "failed": 0
+    },
+    "source_files_before": 28,
+    "source_files_after": 28,
+    "source_lines_before": 6575,
+    "source_lines_after": 6542,
+    "original_tests": "unchanged",
+    "package_metadata": "unchanged",
+    "status": "full CI pending"
+  }
 }

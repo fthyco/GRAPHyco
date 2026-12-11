@@ -107,6 +107,35 @@ class DynamicGraphState:
 #  DYNAMIC EXECUTION BRIDGE
 # ══════════════════════════════════════════════════════════════
 
+def _initialize_observer(self, model, concrete_args, record_edges, stats_backend, strict_trace):
+    """Initialize the shared trace/module observer and its static metrics."""
+    if self.mode == "trace":
+        try:
+            self.traced_module = symbolic_trace(model, concrete_args=concrete_args)
+            self.static_state = _fx_to_graph(model, self.traced_module)
+            self.observer = FXGradObserver(self.traced_module, record_edges=record_edges, stats_backend=stats_backend)
+        except Exception as exc:
+            if strict_trace:
+                raise
+            self.mode = "module"
+            self.static_state = module_to_graph(model)
+            self.static_state.provenance.update({
+                "trace_status": "failed",
+                "fallback_from": "fx_symbolic_trace",
+                "fallback_reason_type": type(exc).__name__,
+                "fallback_reason": str(exc)[:500],
+            })
+            self.traced_module = None
+            self.observer = ModuleGradObserver(model, stats_backend=stats_backend)
+    else:
+        self.static_state = module_to_graph(model)
+        self.traced_module = None
+        self.observer = ModuleGradObserver(model, stats_backend=stats_backend)
+
+    self.static_evaluation = evaluate(self.static_state)
+    self.static_profile = perturbation_profile(self.static_state)
+
+
 class DynamicExecutionBridge:
     """Executes instrumented forward/backward analysis and optional training.
 
@@ -145,31 +174,7 @@ class DynamicExecutionBridge:
 
         # A single FX trace feeds both the graph and the interpreter:
         # previously they were traced independently and could diverge.
-        if self.mode == "trace":
-            try:
-                self.traced_module = symbolic_trace(model, concrete_args=concrete_args)
-                self.static_state = _fx_to_graph(model, self.traced_module)
-                self.observer = FXGradObserver(self.traced_module, record_edges=record_edges, stats_backend=stats_backend)
-            except Exception as exc:
-                if strict_trace:
-                    raise
-                self.mode = "module"
-                self.static_state = module_to_graph(model)
-                self.static_state.provenance.update({
-                    "trace_status": "failed",
-                    "fallback_from": "fx_symbolic_trace",
-                    "fallback_reason_type": type(exc).__name__,
-                    "fallback_reason": str(exc)[:500],
-                })
-                self.traced_module = None
-                self.observer = ModuleGradObserver(model, stats_backend=stats_backend)
-        else:
-            self.static_state = module_to_graph(model)
-            self.traced_module = None
-            self.observer = ModuleGradObserver(model, stats_backend=stats_backend)
-
-        self.static_evaluation = evaluate(self.static_state)
-        self.static_profile = perturbation_profile(self.static_state)
+        _initialize_observer(self, model, concrete_args, record_edges, stats_backend, strict_trace)
         self.trajectory: List[DynamicGraphState] = []
         self.step_counter = 0
 
@@ -417,31 +422,7 @@ class LiveTrainingMonitor:
         self._closed = False
         self._observing = False
 
-        if self.mode == "trace":
-            try:
-                self.traced_module = symbolic_trace(model, concrete_args=concrete_args)
-                self.static_state = _fx_to_graph(model, self.traced_module)
-                self.observer = FXGradObserver(self.traced_module, record_edges=record_edges, stats_backend=stats_backend)
-            except Exception as exc:
-                if strict_trace:
-                    raise
-                self.mode = "module"
-                self.static_state = module_to_graph(model)
-                self.static_state.provenance.update({
-                    "trace_status": "failed",
-                    "fallback_from": "fx_symbolic_trace",
-                    "fallback_reason_type": type(exc).__name__,
-                    "fallback_reason": str(exc)[:500],
-                })
-                self.traced_module = None
-                self.observer = ModuleGradObserver(model, stats_backend=stats_backend)
-        else:
-            self.static_state = module_to_graph(model)
-            self.traced_module = None
-            self.observer = ModuleGradObserver(model, stats_backend=stats_backend)
-
-        self.static_evaluation = evaluate(self.static_state)
-        self.static_profile = perturbation_profile(self.static_state)
+        _initialize_observer(self, model, concrete_args, record_edges, stats_backend, strict_trace)
         self.trajectory: List[DynamicGraphState] = []
         self.latest_state: Optional[DynamicGraphState] = None
         self._new_data: bool = False
